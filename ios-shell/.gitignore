@@ -1,1 +1,4 @@
 out/
+# tunnel-test.c writes its private key seed here
+seed
+tunnel-test
