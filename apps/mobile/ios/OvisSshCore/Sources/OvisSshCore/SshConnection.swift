@@ -323,7 +323,10 @@ public final class SshConnection: @unchecked Sendable {
             child.close(promise: nil)
         }
         defer { timer.cancel() }
-        try await child.triggerUserOutboundEvent(SSHChannelRequestEvent.ExecRequest(command: command, wantReply: true)).get()
+        // sshd runs a command through the account's login shell, which may be fish: run it by sh, as Ovis on a PC does
+        // (apps/host/services/machines/ssh.ts run). Base64 because fish reads quotes and backslashes unlike sh.
+        let posix = "sh -c \"$(printf %s " + Data(command.utf8).base64EncodedString() + " | base64 -d)\""
+        try await child.triggerUserOutboundEvent(SSHChannelRequestEvent.ExecRequest(command: posix, wantReply: true)).get()
         var text = Data()
         var line = Data()
         do {
