@@ -65,15 +65,6 @@ final class SshSetupModel: ObservableObject {
             if let port { self.port = String(port) }
             // a PC at a tailnet address most likely runs Tailscale SSH: no key to add there
             if Self.tailnet(self.host) { method = .tailscale }
-            #if DEBUG
-            // shortcut: a Debug build with debug-pcs.json fills in its first PC and the Mac's key, for quick tests only
-            if let pc = WatchBridge.debugPcs().first(where: { self.host.isEmpty || $0.host == self.host }) {
-                if self.host.isEmpty { self.host = pc.host; self.user = pc.user }
-                method = .imported
-                advanced = true
-                privateKey = pc.key
-            }
-            #endif
         }
         showPhoneKey(renew: false)
     }

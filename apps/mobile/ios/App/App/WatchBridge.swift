@@ -152,7 +152,7 @@ final class WatchBridge: NSObject, WCSessionDelegate {
 
     // MARK: PCs
 
-    /// A PC the watch can read: the app's own SSH PCs, and in a Debug build those of debug-pcs.json it lacks.
+    /// A PC the watch can read: the app's own SSH PCs.
     struct Target {
         let id: String
         let name: String
@@ -162,7 +162,7 @@ final class WatchBridge: NSObject, WCSessionDelegate {
 
     static func targets() -> [Target] {
         let store = OvisSsh.store
-        var list = store.list().map { pc in
+        return store.list().map { pc in
             Target(id: pc.origin, name: pc.host, host: pc.host) {
                 let check = SshConnection.HostKeyCheck(expectedAlgorithm: pc.hostKeyAlgorithm, expectedKey: pc.hostKey)
                 if pc.auth == "tailscale" {
@@ -173,34 +173,6 @@ final class WatchBridge: NSObject, WCSessionDelegate {
                 return try await SshConnection.open(host: pc.host, port: pc.port, check: check, user: pc.user, key: try store.signInKey(pc))
             }
         }
-        #if DEBUG
-        for pc in debugPcs() where !list.contains(where: { $0.host == pc.host }) {
-            list.append(Target(id: "debug:" + pc.host, name: pc.name, host: pc.host) {
-                let check = SshConnection.HostKeyCheck(expectedAlgorithm: "ssh-ed25519", expectedKey: pc.hostKey)
-                return try await SshConnection.open(host: pc.host, port: pc.port ?? 22, check: check, user: pc.user, key: try SshKeys.read(pc.key, passphrase: "").key)
-            })
-        }
-        #endif
-        return list
-    }
-
-    /// shortcut: Debug builds carry debug-pcs.json (the Mac's key and the PCs' host keys, never committed), so a fresh
-    /// install reaches the test PCs at once; it goes when testing no longer needs it.
-    struct DebugPc: Decodable {
-        let name: String
-        let host: String
-        let port: Int?
-        let user: String
-        /// the PC's ed25519 host key, Base64 as in known_hosts
-        let hostKey: String
-        /// an OpenSSH private key without a passphrase
-        let key: String
-    }
-
-    static func debugPcs() -> [DebugPc] {
-        guard let url = Bundle.main.url(forResource: "debug-pcs", withExtension: "json"),
-              let data = try? Data(contentsOf: url) else { return [] }
-        return (try? JSONDecoder().decode([DebugPc].self, from: data)) ?? []
     }
 
     /// One SSH tunnel per PC, kept while the watch keeps asking (it asks every 15 s while open): one quiet for longer is
