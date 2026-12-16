@@ -273,6 +273,47 @@ func (t *Tunnel) carry(local net.Conn, target string) {
 	<-done
 }
 
+// Status is how the peer stands, from the device's own counters: the last handshake (Unix seconds, 0 before the first),
+// bytes each way, and the endpoint it sends to.
+type Status struct {
+	Handshake int64  `json:"handshake"`
+	Received  int64  `json:"received"`
+	Sent      int64  `json:"sent"`
+	Endpoint  string `json:"endpoint"`
+}
+
+func (t *Tunnel) Status() (Status, error) {
+	var s Status
+	text, err := t.dev.IpcGet()
+	if err != nil {
+		return s, err
+	}
+	for _, line := range strings.Split(text, "\n") {
+		key, value, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		n, _ := strconv.ParseInt(value, 10, 64)
+		switch key {
+		case "last_handshake_time_sec":
+			s.Handshake = max(s.Handshake, n)
+		case "rx_bytes":
+			s.Received += n
+		case "tx_bytes":
+			s.Sent += n
+		case "endpoint":
+			s.Endpoint = value
+		}
+	}
+	return s, nil
+}
+
+// Rebind opens the peer's UDP socket afresh on whatever network the phone now has (Wi-Fi to cellular): connections
+// carried through it stay up, as WireGuard roams.
+func (t *Tunnel) Rebind() error {
+	return t.dev.BindUpdate()
+}
+
 func (t *Tunnel) Close() {
 	t.mu.Lock()
 	for _, listener := range t.listeners {

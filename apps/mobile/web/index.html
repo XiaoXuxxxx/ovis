@@ -61,6 +61,8 @@
         <input id="address" name="address" type="text" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="user@host" autocomplete="off">
         <button type="submit" class="primary" id="open" data-ko="연결">Connect</button>
       </form>
+      <!-- the app's own WireGuard peer, for SSH PCs only it reaches: a native screen (OvisSsh wireguard), where the app has it -->
+      <button type="button" class="text-link" data-wireguard hidden>WireGuard</button>
     </div>
     <!-- the PCs an SSH PC on this phone knows: suggestions to add, before the PCs this phone is on (connect.js showKnown) -->
     <section id="known-section" class="panel" hidden>
@@ -144,6 +146,7 @@
           <input id="address" name="address" type="text" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="user@host" autocomplete="off">
           <button type="submit" class="primary" id="open" data-ko="연결">Connect</button>
         </form>
+        <button type="button" class="text-link" data-wireguard hidden>WireGuard</button>
       </div>
       <!-- a PC's https address, behind a text link -->
       <button type="button" class="text-link" id="by-address" aria-expanded="false" aria-controls="address-connect" data-ko="주소로 추가">Add by address</button>

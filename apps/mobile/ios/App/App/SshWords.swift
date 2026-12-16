@@ -86,6 +86,45 @@ enum SshWords {
         "ssh_fail_install_permission": ("This account cannot write to its home folder there, where Ovis installs.", "이 계정은 Ovis가 설치되는 자기 홈 폴더에 쓸 수 없습니다."),
         "ssh_fail_install_disk": ("That machine has %1$@ free in its home folder; installing Ovis needs about 1 GB.", "그 기기의 홈 폴더에 남은 공간이 %1$@입니다. Ovis 설치에는 약 1GB가 필요합니다."),
         "ssh_fail_install_failed": ("The install did not finish. %1$@\n\nRun it there to see why:\n\n%2$@", "설치가 끝나지 않았습니다. %1$@\n\n그쪽에서 직접 실행해 이유를 보세요:\n\n%2$@"),
+        "ssh_wireguard": ("WireGuard (for a PC only WireGuard reaches)", "WireGuard(WireGuard로만 닿는 PC용)"),
+        "wg_done": ("Done", "완료"),
+        "wg_note": ("The app's own WireGuard peer: SSH PCs at an address it reaches (AllowedIPs) go through it, from anywhere. No VPN profile, nothing else on the phone goes through it.", "앱 자체 WireGuard 피어예요. 그것이 닿는 주소(AllowedIPs)의 SSH PC는 어디서든 이걸 거쳐요. VPN 프로필이 없고, 휴대폰의 다른 것은 거치지 않아요."),
+        "wg_empty_note": ("Bring the config of a peer made for this phone (a wg-quick .conf, as a router or the WireGuard app exports it). Don't use the same config in the WireGuard app at once: one key, one place.", "이 휴대폰용으로 만든 피어의 설정(라우터나 WireGuard 앱이 내보내는 wg-quick .conf)을 가져오세요. 같은 설정을 WireGuard 앱에서 동시에 쓰지 마세요: 키 하나에 한 곳."),
+        "wg_from_file": ("From a file", "파일에서"),
+        "wg_from_clipboard": ("Paste from the clipboard", "클립보드에서 붙여 넣기"),
+        "wg_from_qr": ("Scan its QR code", "QR 코드 찍기"),
+        "wg_saved": ("Saved in the Keychain and started.", "키체인에 저장하고 시작했어요."),
+        "wg_refused": ("Not saved: %1$@", "저장하지 않았어요: %1$@"),
+        "wg_clipboard_empty": ("The clipboard has no text.", "클립보드에 글자가 없어요."),
+        "wg_file_unreadable": ("That file could not be read as text.", "그 파일을 글자로 읽지 못했어요."),
+        "wg_switch": ("Use WireGuard", "WireGuard 사용"),
+        "wg_replace": ("Replace the config", "설정 바꾸기"),
+        "wg_remove": ("Remove WireGuard", "WireGuard 삭제"),
+        "wg_remove_title": ("Remove WireGuard?", "WireGuard를 삭제할까요?"),
+        "wg_remove_note": ("The config and its private key leave this phone. SSH PCs behind it can't be reached until you bring it again.", "설정과 개인 키가 이 휴대폰에서 지워져요. 다시 가져올 때까지 그 뒤의 SSH PC에 닿지 못해요."),
+        "wg_legacy_note": ("An earlier build read wireguard.conf in the app's folder (Files). Its words are in the Keychain now; the file still holds the private key.", "이전 빌드는 앱 폴더(파일 앱)의 wireguard.conf를 읽었어요. 내용은 이제 키체인에 있고, 파일에는 아직 개인 키가 있어요."),
+        "wg_legacy_delete": ("Delete wireguard.conf", "wireguard.conf 삭제"),
+        "wg_state_none": ("No WireGuard", "WireGuard 없음"),
+        "wg_state_off": ("Off", "꺼짐"),
+        "wg_state_off_note": ("SSH PCs go straight, as without it.", "SSH PC는 없을 때처럼 바로 연결해요."),
+        "wg_state_failed": ("Did not start", "시작하지 못함"),
+        "wg_state_waiting": ("On, not heard yet", "켜짐, 아직 응답 없음"),
+        "wg_state_waiting_note": ("It handshakes when the app first reaches a PC through it.", "앱이 처음 이걸 거쳐 PC에 닿을 때 핸드셰이크해요."),
+        "wg_state_on": ("Connected", "연결됨"),
+        "wg_state_quiet": ("On, quiet", "켜짐, 조용함"),
+        "wg_heard": ("Last handshake %1$@ ago", "마지막 핸드셰이크 %1$@ 전"),
+        "wg_seconds": ("%1$@ s", "%1$@초"),
+        "wg_minutes": ("%1$@ min", "%1$@분"),
+        "wg_traffic": ("↓ %1$@ ↑ %2$@", "↓ %1$@ ↑ %2$@"),
+        "wg_endpoint": ("Endpoint", "엔드포인트"),
+        "wg_reaches": ("Reaches", "도달 범위"),
+        "wg_address": ("This phone", "이 휴대폰"),
+        "wg_peer_key": ("Peer key", "피어 키"),
+        "wg_pcs": ("SSH PCs through it", "이걸 거치는 SSH PC"),
+        "wg_pcs_none": ("None of the SSH PCs on this phone is at an address it reaches.", "이 휴대폰의 SSH PC 중 이것이 닿는 주소에 있는 것이 없어요."),
+        "wg_check": ("Check", "확인"),
+        "wg_check_ok": ("Answers through WireGuard", "WireGuard로 응답해요"),
+        "ssh_fail_wireguard": ("WireGuard could not carry the connection to %1$@: %2$@\n\nCheck it under Connect over SSH › WireGuard.", "WireGuard가 %1$@ 연결을 옮기지 못했어요: %2$@\n\nSSH로 연결 › WireGuard에서 확인하세요."),
         "ssh_fail_other": ("Could not finish: %1$@", "끝내지 못했습니다: %1$@"),
     ]
 
@@ -117,6 +156,7 @@ enum SshWords {
         case "host-key-changed": return text("ssh_fail_host_key_changed")
         case "unreachable": return text("ssh_fail_unreachable", place, detail)
         case "timeout": return text("ssh_fail_timeout", place)
+        case "wireguard": return text("ssh_fail_wireguard", place, detail)
         case "unsupported": return text("ssh_fail_unsupported")
         case "no-ovis": return text("ssh_fail_no_ovis", place, command)
         case "bridge-only": return text("ssh_fail_bridge_only", place, command)

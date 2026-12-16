@@ -10,6 +10,7 @@
 		0BA7C4000000000000000002 /* OvisWatchApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BA7C4000000000000000001 /* OvisWatchApp.swift */; };
 		0BA7C4000000000000000004 /* OvisWatch.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = 0BA7C4000000000000000003 /* OvisWatch.app */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		0BA7C4000000000000000011 /* WatchBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BA7C4000000000000000010 /* WatchBridge.swift */; };
+		0BA7D0000000000000000005 /* WireGuardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BA7D0000000000000000004 /* WireGuardView.swift */; };
 		A67F098E31CE4D459B240001 /* OvisPushPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A67F098E31CE4D459B240002 /* OvisPushPlugin.swift */; };
 		A67F098E31CE4D459B240040 /* OvisAuthPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A67F098E31CE4D459B240041 /* OvisAuthPlugin.swift */; };
 		C11B0A4D0000000000000002 /* OvisClipboardPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = C11B0A4D0000000000000001 /* OvisClipboardPlugin.swift */; };
@@ -98,6 +99,7 @@
 		0BA7C4000000000000000001 /* OvisWatchApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OvisWatchApp.swift; sourceTree = "<group>"; };
 		0BA7C4000000000000000003 /* OvisWatch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = OvisWatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		0BA7C4000000000000000010 /* WatchBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchBridge.swift; sourceTree = "<group>"; };
+		0BA7D0000000000000000004 /* WireGuardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WireGuardView.swift; sourceTree = "<group>"; };
 		A67F098E31CE4D459B240002 /* OvisPushPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OvisPushPlugin.swift; sourceTree = "<group>"; };
 		A67F098E31CE4D459B240041 /* OvisAuthPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OvisAuthPlugin.swift; sourceTree = "<group>"; };
 		C11B0A4D0000000000000001 /* OvisClipboardPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OvisClipboardPlugin.swift; sourceTree = "<group>"; };
@@ -223,6 +225,7 @@
 				5C0BE9A70000000000000003 /* OpeningWatch.swift */,
 				5C0BE9A70000000000000005 /* ShellHost.swift */,
 				0BA7C4000000000000000010 /* WatchBridge.swift */,
+				0BA7D0000000000000000004 /* WireGuardView.swift */,
 				50379B222058CBB4000EE86E /* capacitor.config.json */,
 				504EC3071FED79650016851F /* AppDelegate.swift */,
 				504EC30B1FED79650016851F /* Main.storyboard */,
@@ -486,6 +489,7 @@
 				5C0BE9A70000000000000004 /* OpeningWatch.swift in Sources */,
 				5C0BE9A70000000000000006 /* ShellHost.swift in Sources */,
 				0BA7C4000000000000000011 /* WatchBridge.swift in Sources */,
+				0BA7D0000000000000000005 /* WireGuardView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

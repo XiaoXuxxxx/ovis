@@ -26,8 +26,8 @@ module OvisWireGuardC {
 MAP
 }
 
-build iphoneos ios arm64-apple-ios16.0 ios
-build iphonesimulator ios arm64-apple-ios16.0-simulator sim
+build iphoneos ios arm64-apple-ios15.0 ios
+build iphonesimulator ios arm64-apple-ios15.0-simulator sim
 
 xcodebuild -create-xcframework \
 	-library "$out/ios/libwg.a" -headers "$out/ios/include" \

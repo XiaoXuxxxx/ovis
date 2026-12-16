@@ -5,6 +5,7 @@ package main
 import "C"
 
 import (
+	"encoding/json"
 	"sync"
 
 	"ovis.sh/wireguard/tunnel"
@@ -80,6 +81,38 @@ func ovis_wg_stop(handle C.int) {
 	if t != nil {
 		t.Close()
 	}
+}
+
+// ovis_wg_rebind moves the peer to the phone's new network: 1, or 0 with ovis_wg_error.
+//
+//export ovis_wg_rebind
+func ovis_wg_rebind(handle C.int) C.int {
+	t := find(handle)
+	if t == nil {
+		return 0
+	}
+	if err := t.Rebind(); err != nil {
+		fail(err)
+		return 0
+	}
+	return 1
+}
+
+// ovis_wg_status is the peer's Status as JSON, or NULL; the caller frees it.
+//
+//export ovis_wg_status
+func ovis_wg_status(handle C.int) *C.char {
+	t := find(handle)
+	if t == nil {
+		return nil
+	}
+	status, err := t.Status()
+	if err != nil {
+		fail(err)
+		return nil
+	}
+	text, _ := json.Marshal(status)
+	return C.CString(string(text))
 }
 
 // ovis_wg_error is the last failure's words; the caller frees them.

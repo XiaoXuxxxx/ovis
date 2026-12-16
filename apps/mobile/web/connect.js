@@ -219,6 +219,13 @@ const sshOffered = (window.Capacitor?.PluginHeaders ?? []).some((header) => head
 if (COLUMN) sshWay.hidden = !sshOffered;
 else sshAdd.hidden = !sshOffered;
 
+// the WireGuard screen, where this app's OvisSsh has it (iOS)
+const wireguardOffered = (window.Capacitor?.PluginHeaders ?? []).some((header) => header.name === "OvisSsh" && header.methods?.some((method) => method.name === "wireguard"));
+for (const button of document.querySelectorAll("[data-wireguard]")) {
+  button.hidden = !wireguardOffered;
+  button.addEventListener("click", () => { void ssh("wireguard").catch(() => {}); });
+}
+
 /** Add by address (the tabs): the field for a PC's https address, behind its text link; open with `address` filled in. */
 function showAddressForm(shown, address = "") {
   addressForm.hidden = !shown;

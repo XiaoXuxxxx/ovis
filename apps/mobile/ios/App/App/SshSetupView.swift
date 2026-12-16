@@ -329,6 +329,7 @@ struct SshSetupView: View {
     @ObservedObject var model: SshSetupModel
     let cancel: () -> Void
     let share: (String) -> Void
+    @State private var wireguard = false
 
     /// The hosted Connect a PC screen's colours, which hands over to this screen (the Codex theme of apps/web/src/styles.css, as
     /// apps/mobile/web/shell.css copies them), light or dark as the phone is.
@@ -353,6 +354,8 @@ struct SshSetupView: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text(model.title).font(.title.bold()).foregroundColor(Self.strong)
                 note(SshWords.text("ssh_add_note"))
+                // a PC only the app's WireGuard peer reaches: set that up first (WireGuardView)
+                Button(SshWords.text("ssh_wireguard")) { wireguard = true }.buttonStyle(Plain()).accessibilityIdentifier("ssh_wireguard")
                 labelled("ssh_host_label") { input($model.host, "my-server.example.com", keyboard: .URL).accessibilityIdentifier("ssh_host") }
                 labelled("ssh_port_label") { input($model.port, "22", keyboard: .numberPad).accessibilityIdentifier("ssh_port") }
                 labelled("ssh_user_label") { input($model.user, "me").accessibilityIdentifier("ssh_user") }
@@ -417,6 +420,7 @@ struct SshSetupView: View {
             .padding(20)
         }
         .background(Self.background.ignoresSafeArea())
+        .sheet(isPresented: $wireguard) { WireGuardSheet { wireguard = false } }
         .alert(model.question?.title ?? "", isPresented: Binding(get: { model.question != nil }, set: { if !$0 { model.question = nil } }), presenting: model.question) { question in
             Button(question.yes) { question.answer(true) }
             Button(question.no, role: .cancel) { question.answer(false) }

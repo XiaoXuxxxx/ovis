@@ -190,7 +190,7 @@ final class KeychainSealer: SshPcs.Sealer {
 public class OvisSshPlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "OvisSshPlugin"
     public let jsName = "OvisSsh"
-    public let pluginMethods: [CAPPluginMethod] = ["add", "setUp", "list", "phoneKey", "copy", "share", "rename", "forgetHostKey", "remove", "known"].map {
+    public let pluginMethods: [CAPPluginMethod] = ["add", "setUp", "list", "phoneKey", "copy", "share", "rename", "forgetHostKey", "remove", "known", "wireguard"].map {
         CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise)
     }
 
@@ -223,6 +223,15 @@ public class OvisSshPlugin: CAPPlugin, CAPBridgedPlugin {
             return
         }
         present(call) { SshSetupModel(editing: nil, user: user, host: host, port: port) }
+    }
+
+    /// The WireGuard screen (WireGuardView) over the page.
+    @objc func wireguard(_ call: CAPPluginCall) {
+        guard fromAppPage(call) else { return }
+        Task { @MainActor in
+            self.bridge?.viewController?.present(WireGuardController(), animated: true)
+            call.resolve()
+        }
     }
 
     @objc func setUp(_ call: CAPPluginCall) {
