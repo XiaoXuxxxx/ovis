@@ -8,7 +8,8 @@ static const double kRate = 16000;
 // Long takes decode in pieces of a model's "chunkSeconds", default 30, which bounds the encoder's memory. Whisper
 // needs less: sherpa cuts its input at 29.5 s and fits up to 10 s of tail padding inside 30 s to find the end.
 static const int32_t kChunkSeconds = 30;
-static const int64_t kIdleFreeSeconds = 120;  // the model holds ~0.3-0.9 GB: drop it when dictation pauses
+static const int64_t kIdleFreeSeconds = 120;
+static NSString *const kLastModelKey = @"OvisSpeech.lastModel";  // the model holds ~0.3-0.9 GB: drop it when dictation pauses
 
 static NSString *resourcesPath(void) { return [SWIFTPM_MODULE_BUNDLE pathForResource:@"Resources" ofType:nil]; }
 
@@ -207,6 +208,7 @@ static NSString *originOf(NSURL *url) {
   }
   _take = take;
   _takeModel = model;
+  [NSUserDefaults.standardUserDefaults setObject:modelId forKey:kLastModelKey];
   _takeWeb = web;
   _takeOrigin = originOf(web.URL);
   dispatch_async(_asr, ^{  // load while the user speaks; also cancels a pending idle free
@@ -305,6 +307,58 @@ static NSString *originOf(NSURL *url) {
 
 - (void)memoryWarning {
   if (!_take) dispatch_async(_asr, ^{ [self freeModel]; });
+}
+
+// MARK: the watch's dictation: a file it recorded, decoded here
+
+- (NSArray<NSDictionary *> *)localModels {
+  NSMutableArray *list = [NSMutableArray array];
+  for (NSDictionary *m in _models)
+    if ([m[@"engine"] isEqual:@"sherpa"]) [list addObject:@{@"id": m[@"id"], @"name": m[@"name"] ?: m[@"id"], @"badge": m[@"badge"] ?: @""}];
+  return list;
+}
+
+- (NSString *)lastModel { return [NSUserDefaults.standardUserDefaults stringForKey:kLastModelKey]; }
+
+// 16 kHz mono float32, as a take records it
+static NSData *readPcm(NSURL *url) {
+  AVAudioFile *file = [[AVAudioFile alloc] initForReading:url error:nil];
+  if (!file) return nil;
+  AVAudioFormat *source = file.processingFormat;
+  AVAudioFormat *target = [[AVAudioFormat alloc] initWithCommonFormat:AVAudioPCMFormatFloat32 sampleRate:kRate channels:1 interleaved:NO];
+  AVAudioConverter *converter = [[AVAudioConverter alloc] initFromFormat:source toFormat:target];
+  AVAudioPCMBuffer *all = [[AVAudioPCMBuffer alloc] initWithPCMFormat:source frameCapacity:(AVAudioFrameCount)file.length];
+  if (!converter || !all || ![file readIntoBuffer:all error:nil]) return nil;
+  AVAudioPCMBuffer *out = [[AVAudioPCMBuffer alloc] initWithPCMFormat:target
+                                                        frameCapacity:(AVAudioFrameCount)(all.frameLength * kRate / source.sampleRate) + 1024];
+  __block BOOL fed = NO;
+  NSError *error = nil;
+  [converter convertToBuffer:out error:&error withInputFromBlock:^AVAudioBuffer *(AVAudioPacketCount n, AVAudioConverterInputStatus *status) {
+    if (fed) { *status = AVAudioConverterInputStatus_EndOfStream; return nil; }
+    fed = YES;
+    *status = AVAudioConverterInputStatus_HaveData;
+    return all;
+  }];
+  if (error) return nil;
+  return [NSData dataWithBytes:out.floatChannelData[0] length:out.frameLength * sizeof(float)];
+}
+
+- (void)transcribeFile:(NSURL *)url model:(NSString *)modelId done:(void (^)(NSString *, NSString *))done {
+  NSString *wanted = modelId.length ? modelId : self.lastModel;
+  NSDictionary *model = nil;
+  for (NSDictionary *m in _models) if ([m[@"engine"] isEqual:@"sherpa"] && [m[@"id"] isEqual:wanted]) model = m;
+  for (NSDictionary *m in _models) if (!model && [m[@"engine"] isEqual:@"sherpa"]) model = m;
+  if (!model) { done(nil, @"no-model"); return; }
+  dispatch_async(_asr, ^{
+    self->_idleToken++;  // a pending free must not drop the model mid-decode
+    NSData *pcm = readPcm(url);
+    NSString *text = pcm ? [self transcribe:pcm model:model] : nil;
+    [self scheduleFree];
+    if (!pcm) done(nil, @"audio");
+    else if (!text) done(nil, @"model-failed");
+    else if (!text.length) done(nil, @"no-speech");
+    else done(text, nil);
+  });
 }
 
 // on _asr: the take's model in memory, the one before it freed first

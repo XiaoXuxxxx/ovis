@@ -9,6 +9,14 @@ NS_ASSUME_NONNULL_BEGIN
 @property(class, readonly, strong) OvisSpeech *shared;
 /// Adds the scripts and the handler to `webView`'s content controller: call before its first page loads.
 - (void)attachTo:(WKWebView *)webView;
+/// For the watch: the models.json models this build can run here, [{id, name, badge}].
+- (NSArray<NSDictionary *> *)localModels;
+/// The model the last dictation in the app used, else nil.
+@property(nonatomic, readonly, nullable) NSString *lastModel;
+/// Decodes a recorded file (any format AVAudioFile reads) with `modelId`, else the last used, else the first.
+/// `done` runs on a background queue with the words, or an error code: no-model, audio, model-failed, no-speech.
+- (void)transcribeFile:(NSURL *)url model:(nullable NSString *)modelId
+                  done:(void (^)(NSString *_Nullable text, NSString *_Nullable error))done;
 @end
 
 NS_ASSUME_NONNULL_END

@@ -7,6 +7,9 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		0BA7C4000000000000000002 /* OvisWatchApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BA7C4000000000000000001 /* OvisWatchApp.swift */; };
+		0BA7C4000000000000000004 /* OvisWatch.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = 0BA7C4000000000000000003 /* OvisWatch.app */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		0BA7C4000000000000000011 /* WatchBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BA7C4000000000000000010 /* WatchBridge.swift */; };
 		A67F098E31CE4D459B240001 /* OvisPushPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A67F098E31CE4D459B240002 /* OvisPushPlugin.swift */; };
 		A67F098E31CE4D459B240040 /* OvisAuthPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A67F098E31CE4D459B240041 /* OvisAuthPlugin.swift */; };
 		C11B0A4D0000000000000002 /* OvisClipboardPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = C11B0A4D0000000000000001 /* OvisClipboardPlugin.swift */; };
@@ -50,6 +53,13 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
+		0BA7C400000000000000000E /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 504EC2FC1FED79650016851F /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 0BA7C4000000000000000006;
+			remoteInfo = OvisWatch;
+		};
 		A67F098E31CE4D459B24000B /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 504EC2FC1FED79650016851F /* Project object */;
@@ -60,6 +70,17 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
+		0BA7C400000000000000000D /* Embed Watch Content */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "$(CONTENTS_FOLDER_PATH)/Watch";
+			dstSubfolderSpec = 16;
+			files = (
+				0BA7C4000000000000000004 /* OvisWatch.app in Embed Watch Content */,
+			);
+			name = "Embed Watch Content";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		A67F098E31CE4D459B24000D /* Embed Foundation Extensions */ = {
 			isa = PBXCopyFilesBuildPhase;
 			buildActionMask = 2147483647;
@@ -74,6 +95,9 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		0BA7C4000000000000000001 /* OvisWatchApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OvisWatchApp.swift; sourceTree = "<group>"; };
+		0BA7C4000000000000000003 /* OvisWatch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = OvisWatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		0BA7C4000000000000000010 /* WatchBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchBridge.swift; sourceTree = "<group>"; };
 		A67F098E31CE4D459B240002 /* OvisPushPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OvisPushPlugin.swift; sourceTree = "<group>"; };
 		A67F098E31CE4D459B240041 /* OvisAuthPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OvisAuthPlugin.swift; sourceTree = "<group>"; };
 		C11B0A4D0000000000000001 /* OvisClipboardPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OvisClipboardPlugin.swift; sourceTree = "<group>"; };
@@ -109,6 +133,13 @@
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
+		0BA7C4000000000000000008 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		A67F098E31CE4D459B240011 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -133,6 +164,14 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		0BA7C4000000000000000005 /* OvisWatch */ = {
+			isa = PBXGroup;
+			children = (
+				0BA7C4000000000000000001 /* OvisWatchApp.swift */,
+			);
+			path = OvisWatch;
+			sourceTree = "<group>";
+		};
 		A67F098E31CE4D459B240012 /* OvisNotifications */ = {
 			isa = PBXGroup;
 			children = (
@@ -150,6 +189,7 @@
 				6A0E5C1D0000000000000001 /* hosted-origin.xcconfig */,
 				504EC3061FED79650016851F /* App */,
 				A67F098E31CE4D459B240012 /* OvisNotifications */,
+				0BA7C4000000000000000005 /* OvisWatch */,
 				504EC3051FED79650016851F /* Products */,
 			);
 			sourceTree = "<group>";
@@ -159,6 +199,7 @@
 			children = (
 				504EC3041FED79650016851F /* App.app */,
 				A67F098E31CE4D459B24000A /* OvisNotifications.appex */,
+				0BA7C4000000000000000003 /* OvisWatch.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -181,6 +222,7 @@
 				5C0BE9A70000000000000001 /* ScopePath.swift */,
 				5C0BE9A70000000000000003 /* OpeningWatch.swift */,
 				5C0BE9A70000000000000005 /* ShellHost.swift */,
+				0BA7C4000000000000000010 /* WatchBridge.swift */,
 				50379B222058CBB4000EE86E /* capacitor.config.json */,
 				504EC3071FED79650016851F /* AppDelegate.swift */,
 				504EC30B1FED79650016851F /* Main.storyboard */,
@@ -198,6 +240,23 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
+		0BA7C4000000000000000006 /* OvisWatch */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 0BA7C400000000000000000A /* Build configuration list for PBXNativeTarget "OvisWatch" */;
+			buildPhases = (
+				0BA7C4000000000000000007 /* Sources */,
+				0BA7C4000000000000000008 /* Frameworks */,
+				0BA7C4000000000000000009 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = OvisWatch;
+			productName = OvisWatch;
+			productReference = 0BA7C4000000000000000003 /* OvisWatch.app */;
+			productType = "com.apple.product-type.application";
+		};
 		A67F098E31CE4D459B24000C /* OvisNotifications */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = A67F098E31CE4D459B240013 /* Build configuration list for PBXNativeTarget "OvisNotifications" */;
@@ -228,11 +287,14 @@
 				504EC3021FED79650016851F /* Resources */,
 				5C0BE9A70000000000000007 /* Carry the shell */,
 				A67F098E31CE4D459B24000D /* Embed Foundation Extensions */,
+				0BA7C400000000000000000D /* Embed Watch Content */,
+				0BA7C4000000000000000012 /* Bundle the debug PCs */,
 			);
 			buildRules = (
 			);
 			dependencies = (
 				A67F098E31CE4D459B240016 /* OvisNotifications */,
+				0BA7C400000000000000000F /* OvisWatch */,
 			);
 			name = App;
 			packageProductDependencies = (
@@ -287,11 +349,19 @@
 			targets = (
 				504EC3031FED79650016851F /* App */,
 				A67F098E31CE4D459B24000C /* OvisNotifications */,
+				0BA7C4000000000000000006 /* OvisWatch */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
+		0BA7C4000000000000000009 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		A67F098E31CE4D459B240015 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -317,6 +387,25 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXShellScriptBuildPhase section */
+		0BA7C4000000000000000012 /* Bundle the debug PCs */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Bundle the debug PCs";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "# App/debug-pcs.json (never committed) gives WatchBridge its PCs, in Debug builds only\nif [ \"$CONFIGURATION\" = Debug ] && [ -f \"$SRCROOT/App/debug-pcs.json\" ]; then cp \"$SRCROOT/App/debug-pcs.json\" \"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/\"; fi\n";
+		};
 		6A0E5C1D0000000000000002 /* Check the hosted origin */ = {
 			isa = PBXShellScriptBuildPhase;
 			alwaysOutOfDate = 1;
@@ -361,6 +450,14 @@
 /* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
+		0BA7C4000000000000000007 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				0BA7C4000000000000000002 /* OvisWatchApp.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		A67F098E31CE4D459B240014 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -388,12 +485,18 @@
 				5C0BE9A70000000000000002 /* ScopePath.swift in Sources */,
 				5C0BE9A70000000000000004 /* OpeningWatch.swift in Sources */,
 				5C0BE9A70000000000000006 /* ShellHost.swift in Sources */,
+				0BA7C4000000000000000011 /* WatchBridge.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
+		0BA7C400000000000000000F /* OvisWatch */ = {
+			isa = PBXTargetDependency;
+			target = 0BA7C4000000000000000006 /* OvisWatch */;
+			targetProxy = 0BA7C400000000000000000E /* PBXContainerItemProxy */;
+		};
 		A67F098E31CE4D459B240016 /* OvisNotifications */ = {
 			isa = PBXTargetDependency;
 			target = A67F098E31CE4D459B24000C /* OvisNotifications */;
@@ -429,6 +532,54 @@
 /* End PBXVariantGroup section */
 
 /* Begin XCBuildConfiguration section */
+		0BA7C400000000000000000B /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = Ovis;
+				INFOPLIST_KEY_WKCompanionAppBundleIdentifier = sh.ovis.app;
+				INFOPLIST_KEY_WKRunsIndependentlyOfCompanionApp = NO;
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Ovis records what you say to an agent, and your iPhone turns it into words.";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = sh.ovis.app.watchkitapp;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 10.0;
+			};
+			name = Debug;
+		};
+		0BA7C400000000000000000C /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = Ovis;
+				INFOPLIST_KEY_WKCompanionAppBundleIdentifier = sh.ovis.app;
+				INFOPLIST_KEY_WKRunsIndependentlyOfCompanionApp = NO;
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Ovis records what you say to an agent, and your iPhone turns it into words.";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = sh.ovis.app.watchkitapp;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 10.0;
+			};
+			name = Release;
+		};
 		A67F098E31CE4D459B240018 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -632,6 +783,15 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
+		0BA7C400000000000000000A /* Build configuration list for PBXNativeTarget "OvisWatch" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				0BA7C400000000000000000B /* Debug */,
+				0BA7C400000000000000000C /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 		A67F098E31CE4D459B240013 /* Build configuration list for PBXNativeTarget "OvisNotifications" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (

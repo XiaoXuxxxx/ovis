@@ -26,6 +26,8 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
             Task.detached { print("wireguard probe:", await WireGuard.probe(host: String(target[0]), port: Int(target.last ?? "22") ?? 22)) }
         }
         #endif
+        // here, not in a plugin: a launch the watch wakes may never load the WebView
+        WatchBridge.shared.start()
         return true
     }
 
