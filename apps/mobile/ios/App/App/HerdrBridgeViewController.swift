@@ -3,6 +3,7 @@ import WebKit
 import Capacitor
 import OvisHomeCore
 import OvisSshCore
+import OvisSpeech
 
 /// The PCs this app knows, kept in UserDefaults. The WebView's cookies (a paired device's
 /// sign-in) live in WebKit's own store, not here.
@@ -869,6 +870,8 @@ class HerdrBridgeViewController: CAPBridgeViewController {
         if let handler = (bridge as? CapacitorBridge)?.webViewDelegationHandler { DirectCallGate.install(on: handler) }
         tellShell()
         followPageColor()
+        // on-device dictation (Typhoon for Thai, Parakeet for English), before the first page loads
+        if let webView { OvisSpeech.shared.attach(to: webView) }
     }
 
     /// In a build that serves the shell itself, every main-frame document of the shell is told so before its first

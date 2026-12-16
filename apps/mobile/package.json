@@ -7,7 +7,8 @@
   "purpose": "The iOS and Android apps' native shells, built apart from the web client they wrap.",
   "scripts": {
     "build:web": "bun scripts/build-web.ts",
-    "sync": "bun run build:web && cap sync ios",
+    "speech": "bash ios/OvisSpeechCore/fetch.sh",
+    "sync": "bun run build:web && bun run speech && cap sync ios",
     "open": "cap open ios"
   },
   "dependencies": {
