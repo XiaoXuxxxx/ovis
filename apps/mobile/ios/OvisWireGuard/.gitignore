@@ -1,0 +1,5 @@
+build/
+OvisWireGuard.xcframework/
+.build/
+.swiftpm/
+Package.resolved

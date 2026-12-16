@@ -125,6 +125,10 @@ public final class SshConnection: @unchecked Sendable {
         }
     }
 
+    /// Where a dial to host:port really goes, when the app sets it: an address its own WireGuard peer carries is
+    /// dialed at that peer's loopback forward instead (OvisWireGuard).
+    nonisolated(unsafe) public static var route: (@Sendable (String, Int) throws -> (host: String, port: Int))?
+
     public let channel: Channel
     public let check: HostKeyCheck
     private let ssh: NIOSSHHandler
@@ -213,7 +217,8 @@ public final class SshConnection: @unchecked Sendable {
             }
         let channel: Channel
         do {
-            channel = try await bootstrap.connect(host: host, port: port).get()
+            let to = try route?(host, port) ?? (host: host, port: port)
+            channel = try await bootstrap.connect(host: to.host, port: to.port).get()
         } catch {
             watch.finish(.failure(error))
             throw unreachable(error)

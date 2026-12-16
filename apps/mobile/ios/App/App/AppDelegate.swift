@@ -1,5 +1,6 @@
 import UIKit
 import Capacitor
+import OvisWireGuard
 
 @UIApplicationMain
 class AppDelegate: UIResponder, UIApplicationDelegate {
@@ -15,6 +16,16 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     }
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+        // before any SSH dial: the app's own WireGuard peer, when Documents/wireguard.conf is there
+        WireGuard.install()
+        #if DEBUG
+        // shortcut: `-wireguardProbe host:port` reads that SSH host key at launch and prints how it went, to try the
+        // tunnel in the simulator; goes when the tunnel has a settings screen to show it
+        if let index = CommandLine.arguments.firstIndex(of: "-wireguardProbe"), index + 1 < CommandLine.arguments.count {
+            let target = CommandLine.arguments[index + 1].split(separator: ":")
+            Task.detached { print("wireguard probe:", await WireGuard.probe(host: String(target[0]), port: Int(target.last ?? "22") ?? 22)) }
+        }
+        #endif
         return true
     }
 
