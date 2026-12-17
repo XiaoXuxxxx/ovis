@@ -44,7 +44,7 @@ private final class WatchWorkPermit: @unchecked Sendable {
 ///   ["ask": "list"]                         -> ["json": WatchList]  every PC's workspaces, tabs and panes with their status
 ///   ["ask": "pane", "pc": id, "pane": id]   -> ["json": WatchPane]  the agent's last words, or a shell's screen
 ///   while the watch keeps asking for the list, ["push": WatchList] is sent to it whenever the list changes
-///   ["ask": "send", "pc": id, "pane": id, "agent": name, "scope": binding, "action": "text", "command": uuid, "text": words] -> composer receipt
+///   ["ask": "send", "pc": id, "pane": id, "agent": name, "scope": binding or "", "action": "text", "command": uuid, "text": words] -> composer receipt
 ///   ["ask": "send", ..., "action": "stop"]  -> ["json": {ok}]  the agent's stop key
 ///   ["ask": "answer", "pc": id, "pane": id, "prompt": id, "option": n | "text": words] -> ["json": {ok}]  the card's pick
 ///   ["ask": "models"]                       -> ["json": {models [{id, name, badge}], last}]  the speech models here
@@ -185,6 +185,10 @@ final class WatchBridge: NSObject, WCSessionDelegate {
         Task { @MainActor in
             let ask = message["ask"] as? String
             let job = WatchBackgroundJob("watch") {
+                if ask == "send", message["action"] as? String == "stop" {
+                    replyHandler(["error": "Check whether the agent is still working before trying again.", "code": "stop-unconfirmed"])
+                    return
+                }
                 replyHandler(["error": ask == "send"
                     ? "Delivery was not confirmed. Check the conversation before sending again."
                     : "The iPhone ran out of background time. Open Ovis there and try again.",
@@ -485,39 +489,20 @@ final class WatchBridge: NSObject, WCSessionDelegate {
                 "end": turn["end_ts"] as? String ?? "", "parts": Array(parts.suffix(24))]
     }
 
-    /// Replies go through the host composer. Stop still uses the agent's key after checking the displayed session.
+    /// Both actions use the live composer connection, even when the passive roster has no session ID.
     static func send(pc: String, pane: String, agent: String, scope: String, action: String, text: String, command: UUID?) async throws -> [String: Any] {
         let target = try target(pc)
-        guard !scope.isEmpty, !agent.isEmpty else { throw SshFailure("target-changed", "Can't verify this agent session. Use Ovis on the iPhone.") }
+        let request: SshAgentReply.Action
         switch action {
         case "text":
             guard let command else { throw SshFailure("invalid-submit", "Reopen Ovis on the Watch before sending.") }
-            try await SshAgentReply.send(on: tunnels.tunnel(target), pane: pane, agent: agent, scope: scope,
-                                         words: text, command: command, browser: receipt)
-        case "stop":
-            let snapshot = try await get(target, "/api/session?passive=1")["snapshot"] as? [String: Any]
-            let current = (snapshot?["panes"] as? [[String: Any]])?.first { $0["pane_id"] as? String == pane }
-            guard let current, current["agent"] as? String == agent,
-                  SshAgentReply.scope(pane: current, lifetime: snapshot?["herdr_lifetime"] as? String) == scope else {
-                throw SshFailure("target-changed", "The agent session changed. Reopen the pane before stopping it.")
-            }
-            // the web Stop's keys (apps/web/src/lib/hermesStop.ts stopKey): Ctrl+C for hermes and grok, Esc twice
-            // for the agents whose first Esc only arms it, else one Esc
-            // shortcut: hermes/grok skip the web's "is there a turn to cancel" screen check, a second Ctrl+C may quit them
-            switch agent {
-            case "hermes", "grok":
-                try await post(target, "/api/pane/keys", ["pane_id": pane, "keys": ["ctrl+c"]])
-            case "devin", "kilo", "maki":
-                try await post(target, "/api/pane/keys", ["pane_id": pane, "keys": ["esc"]])
-                try await Task.sleep(nanoseconds: 150_000_000)
-                try await post(target, "/api/pane/keys", ["pane_id": pane, "keys": ["esc"]])
-            default:
-                try await post(target, "/api/pane/keys", ["pane_id": pane, "keys": ["esc"]])
-            }
-        default:
-            throw SshFailure("internal", "Unknown action")
+            request = .text(text, command)
+        case "stop": request = .stop
+        default: throw SshFailure("internal", "Unknown action")
         }
-        return ["ok": true]
+        let result = try await SshAgentReply.send(on: tunnels.tunnel(target), pane: pane, agent: agent, scope: scope,
+                                                  action: request, browser: receipt)
+        return ["ok": true, "status": result.rawValue]
     }
 
     static func target(_ pc: String) throws -> Target {

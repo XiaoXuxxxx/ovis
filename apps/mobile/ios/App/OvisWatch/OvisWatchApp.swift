@@ -428,16 +428,32 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
                                                                              "asking": pane.status == "blocked"]))
     }
 
+    enum Delivery: String, Decodable {
+        case sent, queued, held, accepted
+
+        var label: String {
+            switch self {
+            case .sent: "Sent"
+            case .queued: "Queued"
+            case .held: "Held. Check Ovis on iPhone."
+            case .accepted: "Accepted. Check the chat."
+            }
+        }
+    }
+
     /// `stop`, or a composer `text` reply to the conversation shown.
-    func send(_ action: String, to pane: Pane, text: String = "", command: UUID? = nil) async throws {
+    func send(_ action: String, to pane: Pane, text: String = "", command: UUID? = nil) async throws -> Delivery {
         if demo {
             try await Task.sleep(for: .milliseconds(600))
-            return
+            return .sent
         }
-        guard let scope = pane.scope else { throw Failure(errorDescription: "Can't verify this agent session. Use Ovis on the iPhone.") }
+        guard let agent = pane.agent else { throw Failure(errorDescription: "No agent in this pane.") }
         do {
-            _ = try await ask(["ask": "send", "pc": pane.pc, "pane": pane.pane, "agent": pane.agent ?? "", "action": action,
-                               "scope": scope, "command": command?.uuidString ?? "", "text": text])
+            let data = try await ask(["ask": "send", "pc": pane.pc, "pane": pane.pane, "agent": agent, "action": action,
+                                      "scope": pane.scope ?? "", "command": command?.uuidString ?? "", "text": text])
+            struct Result: Decodable { let ok: Bool; let status: Delivery? }
+            guard let result = try? JSONDecoder().decode(Result.self, from: data), result.ok else { throw Failure.unconfirmed }
+            return result.status ?? .sent // Older iPhones return just {ok}.
         } catch let error as WCError where action == "text" && error.code != .notReachable {
             throw Failure.unconfirmed
         }
@@ -804,9 +820,10 @@ struct PaneDetail: View {
     let pane: Pane
     @State private var read: PaneReply?
     @State private var failure: String?
-    @State private var sending: String?
-    @State private var sent = false
-    @State private var askStop = false
+    @State private var stopping = false
+    @State private var receipt: Phone.Delivery?
+    @State private var stopTarget: Pane?
+    @State private var stopFailure: String?
     @State private var replying: Pane?
 
     init(pane: Pane) {
@@ -834,6 +851,9 @@ struct PaneDetail: View {
                     Text("Nothing said yet").font(.footnote).foregroundStyle(.secondary)
                 }
                 if let failure { Label(failure, systemImage: "exclamationmark.triangle").font(.caption2).foregroundStyle(.red) }
+                if let receipt, receipt != .sent {
+                    Label(receipt.label, systemImage: "clock").font(.footnote)
+                }
                 // room to scroll the last words above the corner buttons
                 if now.agent != nil { Color.clear.frame(height: 40) }
             }
@@ -847,46 +867,53 @@ struct PaneDetail: View {
             if now.agent != nil {
                 ToolbarItemGroup(placement: .bottomBar) {
                     if now.working {
-                        Button(role: .destructive) { askStop = true } label: {
-                            if sending == "stop" { ProgressView() } else { Image(systemName: "stop.fill") }
+                        Button(role: .destructive) { stopTarget = now } label: {
+                            if stopping { ProgressView() } else { Image(systemName: "stop.fill") }
                         }
+                        .disabled(stopping)
                         .tint(.red)
                         .accessibilityLabel("Stop")
                     }
                     Spacer()
                     // while a card waits, its buttons are the answer: typed words would land in its menu
                     if read?.prompt == nil {
-                    Button { replying = now } label: {
-                        Image(systemName: sent ? "checkmark" : "arrowshape.turn.up.left.fill")
-                    }
-                    .tint(sent ? .green : .blue)
-                    .accessibilityLabel(sent ? "Sent" : "Reply")
+                        Button { replying = now } label: {
+                            Image(systemName: receipt == .sent ? "checkmark" : "arrowshape.turn.up.left.fill")
+                        }
+                        .tint(receipt == .sent ? .green : .blue)
+                        .accessibilityLabel(receipt?.label ?? "Reply")
                     }
                 }
             }
         }
         .sheet(item: $replying) { selected in
-            ReplySheet(pane: selected) {
-                withAnimation { sent = true }
-                Task {
-                    try? await Task.sleep(for: .seconds(2))
-                    withAnimation { sent = false }
-                    await phone.refresh()
-                    await load()
-                }
+            ReplySheet(pane: selected) { status in
+                withAnimation { receipt = status }
             }
         }
-        .confirmationDialog("Stop \(now.agent ?? "it")?", isPresented: $askStop, titleVisibility: .visible) {
-            Button("Stop", role: .destructive) { Task { await act("stop") } }
-        } message: {
-            Text("It stops what it is doing in \(now.name).")
+        .task(id: receipt) {
+            guard let receipt else { return }
+            await phone.refresh()
+            await load()
+            try? await Task.sleep(for: .seconds(receipt == .sent ? 2 : 5))
+            if !Task.isCancelled { withAnimation { self.receipt = nil } }
         }
+        .confirmationDialog("Stop \(stopTarget?.agent ?? "it")?", isPresented: Binding(
+            get: { stopTarget != nil }, set: { if !$0 { stopTarget = nil } }
+        ), titleVisibility: .visible, presenting: stopTarget) { selected in
+            Button("Stop", role: .destructive) { Task { await stop(selected) } }
+        } message: { selected in
+            Text("It stops what it is doing in \(selected.name).")
+        }
+        .alert("Stop not confirmed", isPresented: Binding(
+            get: { stopFailure != nil }, set: { if !$0 { stopFailure = nil } }
+        )) { Button("OK") {} } message: { Text(stopFailure ?? "") }
         .task(id: phase == .active) {
             guard phase == .active else { return }
             if let press = Demo.press {
                 await load()
                 // "stop" opens the confirmation; "stop!" is its Stop pressed
-                if press == "stop" { askStop = true } else if press == "stop!" { await act("stop") }
+                if press == "stop" { stopTarget = now } else if press == "stop!" { await stop(now) }
             }
             while !Task.isCancelled {
                 await load()
@@ -905,19 +932,23 @@ struct PaneDetail: View {
         }
     }
 
-    private func act(_ name: String) async {
-        sending = name
-        defer { sending = nil }
+    private func stop(_ selected: Pane) async {
+        guard !stopping else { return }
+        stopping = true
+        defer { stopping = false }
         do {
-            try await phone.send(name, to: pane)
+            _ = try await phone.send("stop", to: selected)
             WKInterfaceDevice.current().play(.success)
             failure = nil
-            await phone.refresh()
-            await load()
+        } catch let error as Phone.Failure where error.code == "agent-idle" {
+            // The turn ended while the confirmation was open. Refresh without sending an idle key.
         } catch {
             WKInterfaceDevice.current().play(.failure)
-            failure = "Not sent: " + Phone.words(error)
+            stopFailure = Phone.words(error)
+            return
         }
+        await phone.refresh()
+        await load()
     }
 }
 
@@ -943,7 +974,7 @@ struct ReplySheet: View {
     @EnvironmentObject private var phone: Phone
     @Environment(\.dismiss) private var dismiss
     let pane: Pane
-    let onSent: () -> Void
+    let onSent: (Phone.Delivery) -> Void
     @State private var replies = QuickReplies.all
     @State private var sending: String?
     @State private var failure: String?
@@ -1018,6 +1049,7 @@ struct ReplySheet: View {
                 Color.clear.frame(height: 1).listRowBackground(Color.clear).id("end")
             }
             .onAppear { if Demo.scroll == "end" { scroll.scrollTo("end") } }
+            .onChange(of: failure) { if failure != nil { scroll.scrollTo("end") } }
             }
             .disabled(sending != nil)
             .navigationTitle("Reply")
@@ -1042,9 +1074,9 @@ struct ReplySheet: View {
         sending = words
         defer { sending = nil }
         do {
-            try await phone.send("text", to: pane, text: words, command: command)
-            WKInterfaceDevice.current().play(.success)
-            onSent()
+            let status = try await phone.send("text", to: pane, text: words, command: command)
+            WKInterfaceDevice.current().play(status == .held ? .notification : .success)
+            onSent(status)
             dismiss()
         } catch {
             if (error as? Phone.Failure)?.code == "submit-unconfirmed" { unconfirmed = true }

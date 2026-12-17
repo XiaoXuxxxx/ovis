@@ -108,6 +108,15 @@ public actor SshTunnel {
         }
     }
 
+    // A second Ctrl+C within two seconds can quit Hermes instead of stopping a turn.
+    private var interrupts: [String: TimeInterval] = [:]
+    func reserveInterrupt(_ pane: String) throws {
+        let now = clock()
+        interrupts = interrupts.filter { now - $0.value < 2 }
+        guard interrupts[pane] == nil else { throw SshFailure("agent-not-ready", "Stop was just sent. Check the terminal.") }
+        interrupts[pane] = now
+    }
+
     /// Native composer sockets use the same private loopback gate as WebView sockets.
     public func composerSocketRequest(receipt: UUID) async throws -> URLRequest {
         guard !gate.isEmpty else { throw SshFailure("internal", "No local gate for this tunnel") }
