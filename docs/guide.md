@@ -531,6 +531,11 @@ saved on this PC, owner-only, and shown masked afterwards. A message names the P
 what happened, with a link to the pane, never what the agent asked or said; but the pane goes by its
 terminal title, which an agent may take from your task. **Send a test** checks it.
 
+For separate `nix-config` agent hooks, set `NTFY_OVIS_CLICK=true` in the sender’s `ntfy/.env`.
+The ntfy notification gets a `Click: ovis://open` link. A tap on iPhone opens the installed Ovis
+app on its usual screen without a second notification, an Ovis push subscription, or a Shortcut.
+It does not select a pane or open the Apple Watch app.
+
 ### Using the app
 
 On a phone:
