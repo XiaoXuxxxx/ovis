@@ -569,6 +569,12 @@ On a phone:
   `-Italic` or `-BoldItalic` (`D2Coding-Bold.ttf`), as `.woff2`, `.woff`, `.ttf` or `.otf`. The PC
   serves them to its signed-in devices only. Reload the app after adding a file.
 
+On Apple Watch, tap a computer under **Computers** on Ovis Home to open it. While viewing a
+computer or its workspaces, tabs, or chats, tap the computer icon at the top right to switch.
+The picker lists SSH computers saved on the paired iPhone and marks the one you are viewing.
+Switching opens the selected computer's workspaces on the Watch without changing the screen on
+the iPhone.
+
 On an iPad with a hardware keyboard, the small bar that rises from the bottom when a field gets the
 focus is iPadOS's shortcuts bar. It covers the composer and makes iPadOS scroll the whole page on
 every tap and keystroke. Turn it off with **Settings → General → Keyboard → Shortcuts**; the

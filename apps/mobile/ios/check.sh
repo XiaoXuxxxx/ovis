@@ -33,4 +33,7 @@ echo "== OpeningWatch"
 run "compiling the OpeningWatch check" swiftc "$ios/App/App/OpeningWatch.swift" "$ios/OpeningWatchCheck/main.swift" -o "$out/watch"
 run "the OpeningWatch check" "$out/watch"
 printf '%s\n' "$said" | tail -1
+echo "== Dictation"
+run "the dictation check" bun "$ios/OvisSpeechCore/dictation.test.cjs"
+printf '%s\n' "$said" | tail -1
 echo "the iOS app's checks passed"

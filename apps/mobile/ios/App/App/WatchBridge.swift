@@ -5,6 +5,37 @@ import OvisSshCore
 import UIKit
 import WatchConnectivity
 
+@MainActor private final class WatchBackgroundJob {
+    private var id: UIBackgroundTaskIdentifier = .invalid
+    private var active = true
+    var task: Task<Void, Never>?
+    let permit = WatchWorkPermit()
+
+    init(_ name: String, onExpiry: @escaping () -> Void = {}) {
+        id = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
+            guard let self else { return }
+            self.permit.cancel()
+            self.task?.cancel()
+            self.finish(onExpiry)
+        }
+    }
+
+    func finish(_ reply: () -> Void = {}) {
+        guard active else { return }
+        active = false
+        task = nil
+        reply()
+        if id != .invalid { UIApplication.shared.endBackgroundTask(id) }
+    }
+}
+
+private final class WatchWorkPermit: @unchecked Sendable {
+    private let lock = NSLock()
+    private var active = true
+    func cancel() { lock.withLock { active = false } }
+    func allowsWork() -> Bool { lock.withLock { active } }
+}
+
 /// The watch app's way to the PCs (App/OvisWatch): the watch asks over WatchConnectivity, this phone reads each SSH PC's
 /// Ovis and answers with JSON the watch shows as it is. It reads, sends the watch's replies and stop, and decodes the watch's
 /// dictation with the app's own speech models. Runs from a background launch too (the watch's
@@ -13,7 +44,7 @@ import WatchConnectivity
 ///   ["ask": "list"]                         -> ["json": WatchList]  every PC's workspaces, tabs and panes with their status
 ///   ["ask": "pane", "pc": id, "pane": id]   -> ["json": WatchPane]  the agent's last words, or a shell's screen
 ///   while the watch keeps asking for the list, ["push": WatchList] is sent to it whenever the list changes
-///   ["ask": "send", "pc": id, "pane": id, "agent": name, "action": "text", "text": words] -> ["json": {ok}]  typed, then Enter
+///   ["ask": "send", "pc": id, "pane": id, "agent": name, "scope": binding, "action": "text", "command": uuid, "text": words] -> composer receipt
 ///   ["ask": "send", ..., "action": "stop"]  -> ["json": {ok}]  the agent's stop key
 ///   ["ask": "answer", "pc": id, "pane": id, "prompt": id, "option": n | "text": words] -> ["json": {ok}]  the card's pick
 ///   ["ask": "models"]                       -> ["json": {models [{id, name, badge}], last}]  the speech models here
@@ -26,34 +57,63 @@ final class WatchBridge: NSObject, WCSessionDelegate {
     private static let tunnels = Tunnels()
     private static let live = Live()
     private static let takes = Takes()
+    private static let receipt: UUID = {
+        let key = "OvisWatch.receipt"
+        if let saved = UserDefaults.standard.string(forKey: key).flatMap(UUID.init(uuidString:)) { return saved }
+        let made = UUID()
+        UserDefaults.standard.set(made.uuidString, forKey: key)
+        return made
+    }()
 
-    /// The watch's recordings, as their pieces arrive.
+    /// Retain a few short recordings, not every interrupted transfer until the phone app exits.
     actor Takes {
-        private var pieces: [String: [Int: Data]] = [:]
+        private struct Recording {
+            let token = UUID()
+            var chunks: [Int: Data] = [:]
+        }
+        private var pieces: [String: Recording] = [:]
 
-        func add(_ take: String, _ seq: Int, _ chunk: Data) {
-            if pieces.count > 4 { pieces.removeAll() }  // takes the watch gave up on
-            pieces[take, default: [:]][seq] = chunk
+        func add(_ take: String, _ seq: Int, _ chunk: Data) throws {
+            guard UUID(uuidString: take) != nil, (0..<8).contains(seq), (1...40_000).contains(chunk.count) else {
+                throw SshFailure("internal", "Invalid recording chunk")
+            }
+            if pieces[take] == nil {
+                guard pieces.count < 4 else { throw SshFailure("internal", "Too many unfinished recordings. Try again shortly.") }
+                let recording = Recording()
+                pieces[take] = recording
+                Task {
+                    do { try await Task.sleep(nanoseconds: 45_000_000_000) } catch { return }
+                    if pieces[take]?.token == recording.token { discard(take) }
+                }
+            }
+            pieces[take]?.chunks[seq] = chunk
         }
 
+        func discard(_ take: String) { pieces[take] = nil }
+
         func take(_ take: String, count: Int) -> Data? {
-            defer { pieces[take] = nil }
-            guard let parts = pieces[take], parts.count == count else { return nil }
-            return (0..<count).reduce(into: Data()) { all, seq in all.append(parts[seq] ?? Data()) }
+            guard let parts = pieces.removeValue(forKey: take)?.chunks, (1...8).contains(count), parts.count == count else { return nil }
+            var audio = Data()
+            for seq in 0..<count {
+                guard let chunk = parts[seq] else { return nil }
+                audio.append(chunk)
+            }
+            return audio
         }
     }
 
-    static func transcribe(take: String, count: Int, model: String) async throws -> String {
+    private static func transcribe(take: String, count: Int, model: String, permit: WatchWorkPermit) async throws -> String {
         guard let audio = await takes.take(take, count: count) else { throw SshFailure("internal", "Part of the recording got lost. Try again.") }
+        try Task.checkCancellation()
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("watch-\(UUID().uuidString).m4a")
-        try audio.write(to: file)
         defer { try? FileManager.default.removeItem(at: file) }
+        try audio.write(to: file)
         return try await withCheckedThrowingContinuation { done in
-            OvisSpeech.shared.transcribeFile(file, model: model) { text, error in
+            OvisSpeech.shared.transcribeFile(file, model: model, shouldContinue: { permit.allowsWork() }) { text, error in
                 if let text { return done.resume(returning: text) }
                 done.resume(throwing: SshFailure("internal", [
                     "no-model": "No speech model in this app.", "no-speech": "Heard nothing. Try again closer.",
-                    "audio": "Couldn't read the recording.",
+                    "audio": "Couldn't read the recording.", "cancelled": "The recording was cancelled."
                 ][error ?? ""] ?? "The speech model failed."))
             }
         }
@@ -65,31 +125,40 @@ final class WatchBridge: NSObject, WCSessionDelegate {
     actor Live {
         private var asked = Date.distantPast
         private var running = false
+        private var reading: Task<Data, Error>?
 
-        func touch() {
+        func read() async throws -> Data {
+            if let reading { return try await reading.value }
+            let progressive = !running
+            let task = Task {
+                try JSONSerialization.data(withJSONObject: await WatchBridge.list(progressive: progressive), options: .sortedKeys)
+            }
+            reading = task
+            defer { reading = nil }
+            return try await task.value
+        }
+
+        func touch(initial: Data) {
             asked = Date()
             guard !running else { return }
             running = true
-            Task.detached { await self.run() }
+            Task { await run(sent: initial) }
         }
 
-        private func quiet() -> Bool { Date().timeIntervalSince(asked) > 8 }
-
-        private func run() async {
-            let task = await MainActor.run { UIApplication.shared.beginBackgroundTask(withName: "watch-live") }
-            var sent: Data?
-            while !quiet() {
-                // sorted keys, so the same list makes the same bytes and only a change is sent
-                if let data = try? JSONSerialization.data(withJSONObject: await WatchBridge.list(), options: .sortedKeys), data != sent,
-                   WCSession.default.isReachable {
+        private func run(sent initial: Data) async {
+            let job = await WatchBackgroundJob("watch-live")
+            let permit = job.permit
+            var sent = initial
+            while permit.allowsWork() && Date().timeIntervalSince(asked) < 8 {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                guard permit.allowsWork(), Date().timeIntervalSince(asked) < 8 else { break }
+                if let data = try? await read(), data != sent, permit.allowsWork(), WCSession.default.isReachable {
                     sent = data
                     WCSession.default.sendMessage(["push": data], replyHandler: nil, errorHandler: nil)
-                    WatchBridge.log.info("pushed a changed list")
                 }
-                try? await Task.sleep(nanoseconds: 1_000_000_000)
             }
             running = false
-            await MainActor.run { UIApplication.shared.endBackgroundTask(task) }
+            await job.finish()
         }
     }
 
@@ -107,47 +176,61 @@ final class WatchBridge: NSObject, WCSessionDelegate {
 
     func sessionDidDeactivate(_ session: WCSession) { session.activate() }
 
+    func session(_ session: WCSession, didReceiveMessage message: [String: Any]) {
+        guard message["ask"] as? String == "discard-audio", let take = message["take"] as? String else { return }
+        Task { await Self.takes.discard(take) }
+    }
+
     func session(_ session: WCSession, didReceiveMessage message: [String: Any], replyHandler: @escaping ([String: Any]) -> Void) {
-        let task = UIApplication.shared.beginBackgroundTask(withName: "watch")
-        Task.detached {
-            let started = Date()
-            let reply: [String: Any]
-            do {
-                let answer: Any
-                switch message["ask"] as? String {
-                case "list":
-                    await Self.live.touch()
-                    answer = await Self.list()
-                case "pane":
-                    answer = try await Self.pane(pc: message["pc"] as? String ?? "", pane: message["pane"] as? String ?? "",
-                                                 asking: message["asking"] as? Bool ?? false)
-                case "answer":
-                    answer = try await Self.answer(pc: message["pc"] as? String ?? "", pane: message["pane"] as? String ?? "",
-                                                   prompt: message["prompt"] as? String ?? "", option: message["option"] as? Int,
-                                                   text: message["text"] as? String)
-                case "send":
-                    answer = try await Self.send(pc: message["pc"] as? String ?? "", pane: message["pane"] as? String ?? "",
-                                                 agent: message["agent"] as? String ?? "",
-                                                 action: message["action"] as? String ?? "", text: message["text"] as? String ?? "")
-                case "models":
-                    answer = ["models": OvisSpeech.shared.localModels(), "last": OvisSpeech.shared.lastModel ?? ""]
-                case "audio":
-                    await Self.takes.add(message["take"] as? String ?? "", message["seq"] as? Int ?? 0, message["chunk"] as? Data ?? Data())
-                    answer = ["ok": true]
-                case "transcribe":
-                    answer = ["text": try await Self.transcribe(take: message["take"] as? String ?? "", count: message["count"] as? Int ?? 0,
-                                                                model: message["model"] as? String ?? "")]
-                default: throw SshFailure("internal", "Unknown ask")
-                }
-                reply = ["json": try JSONSerialization.data(withJSONObject: answer)]
-            } catch {
-                reply = ["error": Self.words(error)]
+        Task { @MainActor in
+            let ask = message["ask"] as? String
+            let job = WatchBackgroundJob("watch") {
+                replyHandler(["error": ask == "send"
+                    ? "Delivery was not confirmed. Check the conversation before sending again."
+                    : "The iPhone ran out of background time. Open Ovis there and try again.",
+                              "code": ask == "send" ? "submit-unconfirmed" : "timeout"])
             }
-            Self.log.info("\(message["ask"] as? String ?? "?", privacy: .public) in \(Date().timeIntervalSince(started), privacy: .public)s")
-            replyHandler(reply)
-            // after the reply, so a main queue that stalls in a background launch delays nothing the watch waits on
-            await MainActor.run { UIApplication.shared.endBackgroundTask(task) }
+            let permit = job.permit
+            job.task = Task.detached {
+                let started = Date()
+                let reply: [String: Any]
+                do { reply = ["json": try await Self.answer(message, permit: permit)] }
+                catch { reply = ["error": Self.words(error), "code": (error as? SshFailure)?.kind ?? "internal"] }
+                Self.log.info("\(ask ?? "?", privacy: .public) in \(Date().timeIntervalSince(started), privacy: .public)s")
+                await job.finish { replyHandler(reply) }
+            }
         }
+    }
+
+    private static func answer(_ message: [String: Any], permit: WatchWorkPermit) async throws -> Data {
+        let pc = message["pc"] as? String ?? "", pane = message["pane"] as? String ?? ""
+        let value: Any
+        switch message["ask"] as? String {
+        case "list":
+            let data = try await live.read()
+            try Task.checkCancellation()
+            await live.touch(initial: data)
+            return data
+        case "pane":
+            value = try await self.pane(pc: pc, pane: pane, asking: message["asking"] as? Bool ?? false)
+        case "answer":
+            value = try await answer(pc: pc, pane: pane, prompt: message["prompt"] as? String ?? "",
+                                     option: message["option"] as? Int, text: message["text"] as? String)
+        case "send":
+            value = try await send(pc: pc, pane: pane, agent: message["agent"] as? String ?? "", scope: message["scope"] as? String ?? "",
+                                   action: message["action"] as? String ?? "", text: message["text"] as? String ?? "",
+                                   command: (message["command"] as? String).flatMap(UUID.init(uuidString:)))
+        case "models":
+            value = ["models": OvisSpeech.shared.localModels(), "last": OvisSpeech.shared.lastModel ?? ""]
+        case "audio":
+            try await takes.add(message["take"] as? String ?? "", message["seq"] as? Int ?? -1, message["chunk"] as? Data ?? Data())
+            value = ["ok": true]
+        case "transcribe":
+            value = ["text": try await transcribe(take: message["take"] as? String ?? "", count: message["count"] as? Int ?? 0,
+                                                  model: message["model"] as? String ?? "", permit: permit)]
+        default: throw SshFailure("internal", "Unknown ask")
+        }
+        return try JSONSerialization.data(withJSONObject: value)
     }
 
     // MARK: PCs
@@ -156,14 +239,16 @@ final class WatchBridge: NSObject, WCSessionDelegate {
     struct Target {
         let id: String
         let name: String
-        let host: String
         let open: @Sendable () async throws -> SshConnection
     }
 
     static func targets() -> [Target] {
         let store = OvisSsh.store
-        return store.list().map { pc in
-            Target(id: pc.origin, name: pc.host, host: pc.host) {
+        let pcs = store.list()
+        let hosts = Dictionary(grouping: pcs, by: { $0.host.lowercased() })
+        return pcs.map { pc in
+            let name = hosts[pc.host.lowercased()]?.count == 1 ? pc.host : pc.label
+            return Target(id: pc.origin, name: name) {
                 let check = SshConnection.HostKeyCheck(expectedAlgorithm: pc.hostKeyAlgorithm, expectedKey: pc.hostKey)
                 if pc.auth == "tailscale" {
                     return try await SshConnection.openTailscale(host: pc.host, port: pc.port, check: check, user: pc.user, waitSeconds: 0) {
@@ -175,46 +260,38 @@ final class WatchBridge: NSObject, WCSessionDelegate {
         }
     }
 
-    /// One SSH tunnel per PC, kept while the watch keeps asking (it asks every 15 s while open): one quiet for longer is
-    /// made again, as iOS may have ended its socket while this app slept.
+    /// Reuse recent connections; a socket the phone may have lost in the background is opened again.
     actor Tunnels {
         private var open: [String: (tunnel: SshTunnel, used: Date)] = [:]
-        /// each PC's own name, asked once over its first connection (the app keeps only its address)
-        private var names: [String: String] = [:]
-
-        func name(_ id: String) -> String? { names[id] }
-
-        func named(_ id: String, _ name: String) { names[id] = name }
 
         func tunnel(_ target: Target) async -> SshTunnel {
             if let kept = open[target.id], Date().timeIntervalSince(kept.used) < 20 {
                 open[target.id] = (kept.tunnel, Date())
                 return kept.tunnel
             }
-            if let stale = open[target.id] { await stale.tunnel.close() }
-            let made = SshTunnel(gate: "", port: 0, dialer: {
-                let connection = try await target.open()
-                if await self.name(target.id) == nil,
-                   let name = try? await connection.run("hostname", timeout: 5).trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
-                    await self.named(target.id, name)
-                }
-                return SshConnectionLink(connection, port: 7317)
+            let stale = open[target.id]
+            let made = SshTunnel(gate: UUID().uuidString, port: 0, dialer: {
+                SshConnectionLink(try await target.open(), port: 7317)
             }, listener: { _ in })
             open[target.id] = (made, Date())
+            if let stale { await stale.tunnel.close() }
             return made
         }
 
-        func drop(_ id: String) async {
-            await open.removeValue(forKey: id)?.tunnel.close()
+        func drop(_ id: String, ifCurrent tunnel: SshTunnel) async {
+            guard open[id]?.tunnel === tunnel else { return }
+            open.removeValue(forKey: id)
+            await tunnel.close()
         }
     }
 
     static func get(_ target: Target, _ path: String, seconds: UInt64 = 10) async throws -> [String: Any] {
+        let tunnel = await tunnels.tunnel(target)
         let body: Data
         do {
-            body = try await tunnels.tunnel(target).get(path, seconds: seconds)
+            body = try await tunnel.get(path, seconds: seconds)
         } catch {
-            await tunnels.drop(target.id)
+            if !Task.isCancelled { await tunnels.drop(target.id, ifCurrent: tunnel) }
             throw error
         }
         guard let json = try JSONSerialization.jsonObject(with: body) as? [String: Any] else { throw SshFailure("internal", "Not JSON") }
@@ -236,14 +313,14 @@ final class WatchBridge: NSObject, WCSessionDelegate {
     ///   `workspaces` [{pc, id, label, status}] and `tabs` [{pc, id, workspace, label, status}] in herdr's order
     ///   `panes` [{pc, pc_name, pane, workspace_id, tab_id, agent?, status, workspace?, tab?, title?}], a bare shell too
     ///   (no `agent`)
-    static func list() async -> [String: Any] {
+    static func list(progressive: Bool = false) async -> [String: Any] {
         let targets = targets()
         let read = await withTaskGroup(of: (Int, [String: Any]).self) { group in
             for (index, target) in targets.enumerated() {
                 group.addTask {
                     do {
                         var one = try await session(target)
-                        one["pc"] = ["id": target.id, "name": await tunnels.name(target.id) ?? target.name]
+                        one["pc"] = ["id": target.id, "name": target.name]
                         return (index, one)
                     } catch {
                         log.error("\(target.name, privacy: .public): \(String(describing: error), privacy: .public)")
@@ -252,16 +329,26 @@ final class WatchBridge: NSObject, WCSessionDelegate {
                 }
             }
             var all = [(Int, [String: Any])]()
-            for await one in group { all.append(one) }
+            for await one in group {
+                all.append(one)
+                if progressive, all.count < targets.count, one.1["panes"] != nil, WCSession.default.isReachable,
+                   let data = try? JSONSerialization.data(withJSONObject: roster([one.1])) {
+                    WCSession.default.sendMessage(["partial": data], replyHandler: nil, errorHandler: nil)
+                }
+            }
             return all.sorted { $0.0 < $1.0 }.map(\.1)
         }
-        func all(_ key: String) -> [[String: Any]] { read.flatMap { $0[key] as? [[String: Any]] ?? [] } }
-        return ["pcs": read.compactMap { $0["pc"] }, "workspaces": all("workspaces"), "tabs": all("tabs"), "panes": all("panes")]
+        return roster(read)
+    }
+
+    private static func roster(_ pcs: [[String: Any]]) -> [String: Any] {
+        func all(_ key: String) -> [[String: Any]] { pcs.flatMap { $0[key] as? [[String: Any]] ?? [] } }
+        return ["pcs": pcs.compactMap { $0["pc"] }, "workspaces": all("workspaces"), "tabs": all("tabs"), "panes": all("panes")]
     }
 
     static func session(_ target: Target) async throws -> [String: Any] {
-        let snapshot = try await get(target, "/api/session")["snapshot"] as? [String: Any] ?? [:]
-        let pcName = await tunnels.name(target.id) ?? target.name
+        let snapshot = try await get(target, "/api/session?passive=1")["snapshot"] as? [String: Any] ?? [:]
+        let pcName = target.name
         let workspaces: [[String: Any]] = (snapshot["workspaces"] as? [[String: Any]] ?? []).compactMap { space in
             guard let id = space["workspace_id"] as? String else { return nil }
             return ["pc": target.id, "id": id, "label": space["label"] as? String ?? "Workspace",
@@ -285,6 +372,7 @@ final class WatchBridge: NSObject, WCSessionDelegate {
                                       "workspace_id": pane["workspace_id"] as? String ?? "", "tab_id": pane["tab_id"] as? String ?? "",
                                       "status": pane["agent_status"] as? String ?? "unknown"]
             row["agent"] = pane["agent"] as? String
+            row["scope"] = SshAgentReply.scope(pane: pane, lifetime: snapshot["herdr_lifetime"] as? String)
             row["workspace"] = (pane["workspace_id"] as? String).flatMap { spaceNames[$0] }
             row["tab"] = (pane["tab_id"] as? String).flatMap { tabNames[$0] }
             row["title"] = (pane["label"] as? String) ?? (pane["title"] as? String)
@@ -397,16 +485,22 @@ final class WatchBridge: NSObject, WCSessionDelegate {
                 "end": turn["end_ts"] as? String ?? "", "parts": Array(parts.suffix(24))]
     }
 
-    /// `text`: types the words and presses Enter, as a person at the terminal would; `stop`: the key the
-    /// web's Stop sends that agent (shown only while it works: on Claude's idle box Esc opens rewind).
-    static func send(pc: String, pane: String, agent: String, action: String, text: String) async throws -> [String: Any] {
+    /// Replies go through the host composer. Stop still uses the agent's key after checking the displayed session.
+    static func send(pc: String, pane: String, agent: String, scope: String, action: String, text: String, command: UUID?) async throws -> [String: Any] {
         let target = try target(pc)
+        guard !scope.isEmpty, !agent.isEmpty else { throw SshFailure("target-changed", "Can't verify this agent session. Use Ovis on the iPhone.") }
         switch action {
         case "text":
-            guard !text.isEmpty else { throw SshFailure("internal", "Nothing to send") }
-            try await post(target, "/api/pane/input", ["pane_id": pane, "text": text])
-            try await post(target, "/api/pane/keys", ["pane_id": pane, "keys": ["enter"]])
+            guard let command else { throw SshFailure("invalid-submit", "Reopen Ovis on the Watch before sending.") }
+            try await SshAgentReply.send(on: tunnels.tunnel(target), pane: pane, agent: agent, scope: scope,
+                                         words: text, command: command, browser: receipt)
         case "stop":
+            let snapshot = try await get(target, "/api/session?passive=1")["snapshot"] as? [String: Any]
+            let current = (snapshot?["panes"] as? [[String: Any]])?.first { $0["pane_id"] as? String == pane }
+            guard let current, current["agent"] as? String == agent,
+                  SshAgentReply.scope(pane: current, lifetime: snapshot?["herdr_lifetime"] as? String) == scope else {
+                throw SshFailure("target-changed", "The agent session changed. Reopen the pane before stopping it.")
+            }
             // the web Stop's keys (apps/web/src/lib/hermesStop.ts stopKey): Ctrl+C for hermes and grok, Esc twice
             // for the agents whose first Esc only arms it, else one Esc
             // shortcut: hermes/grok skip the web's "is there a turn to cancel" screen check, a second Ctrl+C may quit them
@@ -433,12 +527,9 @@ final class WatchBridge: NSObject, WCSessionDelegate {
 
     static func post(_ target: Target, _ path: String, _ body: [String: Any]) async throws {
         let json = try JSONSerialization.data(withJSONObject: body)
-        do {
-            _ = try await tunnels.tunnel(target).post(path, json: json, seconds: 10)
-        } catch {
-            await tunnels.drop(target.id)
-            throw error
-        }
+        let tunnel = await tunnels.tunnel(target)
+        try Task.checkCancellation()
+        _ = try await tunnel.post(path, json: json, seconds: 10)
     }
 
     static func clip(_ text: String, _ limit: Int) -> String {

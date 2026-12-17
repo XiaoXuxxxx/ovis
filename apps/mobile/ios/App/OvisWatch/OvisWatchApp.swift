@@ -39,32 +39,68 @@ enum Route: Hashable {
     case space(Space)
     case tab(Tab)
     case pane(Pane)
+
+    var computer: String? {
+        switch self {
+        case .idle: nil
+        case .pc(let id): id
+        case .space(let space): space.pc
+        case .tab(let tab): tab.pc
+        case .pane(let pane): pane.pc
+        }
+    }
 }
 
 struct Root: View {
     @EnvironmentObject private var phone: Phone
     @State private var path: [Route] = []
+    @State private var pickingComputer = false
 
     var body: some View {
         NavigationStack(path: $path) {
             Home()
                 .navigationDestination(for: Route.self) { route in
-                    switch route {
-                    case .idle: IdleList()
-                    case .pc(let id): PcView(id: id)
-                    case .space(let space): TabList(space: space)
-                    case .tab(let tab): PaneList(tab: tab)
-                    case .pane(let pane): PaneDetail(pane: pane)
+                    Group {
+                        switch route {
+                        case .idle: IdleList()
+                        case .pc(let id): PcView(id: id)
+                        case .space(let space): TabList(space: space)
+                        case .tab(let tab): PaneList(tab: tab)
+                        case .pane(let pane): PaneDetail(pane: pane)
+                        }
+                    }
+                    .toolbar {
+                        if let computer = route.computer {
+                            ToolbarItem(placement: .topBarTrailing) {
+                                Button { pickingComputer = true } label: { Image(systemName: "desktopcomputer") }
+                                    .accessibilityLabel("Switch computer")
+                                    .accessibilityValue(phone.pcs.first { $0.id == computer }?.name ?? "")
+                            }
+                        }
                     }
                 }
         }
-        .onAppear { path = Demo.route(phone) }
+        .sheet(isPresented: $pickingComputer) {
+            ComputerPicker(current: path.last?.computer, pick: pickComputer)
+        }
+        .onAppear {
+            path = Demo.route(phone)
+            if phone.demo { pickingComputer = Demo.computers }
+        }
+    }
+
+    private func pickComputer(_ pc: Pc) {
+        if pc.id != path.last?.computer {
+            guard phone.pcs.contains(where: { $0.id == pc.id && $0.error == nil }) else { return }
+            path = [.pc(pc.id)]
+        }
+        pickingComputer = false
     }
 }
 
 // MARK: what the iPhone answers (WatchBridge's WatchList and WatchPane)
 
-struct Pc: Codable, Hashable {
+struct Pc: Codable, Identifiable {
     let id: String
     let name: String
     let error: String?
@@ -96,11 +132,12 @@ struct Pane: Codable, Hashable, Identifiable {
     let workspace: String?
     let tab: String?
     let title: String?
+    var scope: String? = nil
 
     var id: String { pc + "/" + pane }
 
     enum CodingKeys: String, CodingKey {
-        case pc, pane, agent, status, workspace, tab, title
+        case pc, pane, agent, status, workspace, tab, title, scope
         case pcName = "pc_name", workspaceId = "workspace_id", tabId = "tab_id"
     }
 
@@ -113,6 +150,14 @@ struct ListReply: Codable {
     let workspaces: [Space]
     let tabs: [Tab]
     let panes: [Pane]
+
+    func merging(_ partial: ListReply) -> ListReply {
+        let ids = Set(partial.pcs.map(\.id))
+        return ListReply(pcs: pcs.filter { !ids.contains($0.id) } + partial.pcs,
+                         workspaces: workspaces.filter { !ids.contains($0.pc) } + partial.workspaces,
+                         tabs: tabs.filter { !ids.contains($0.pc) } + partial.tabs,
+                         panes: panes.filter { !ids.contains($0.pc) } + partial.panes)
+    }
 }
 
 struct SpeechModel: Codable, Hashable {
@@ -277,6 +322,10 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
 
     struct Failure: LocalizedError {
         let errorDescription: String?
+        var code: String? = nil
+
+        static let unconfirmed = Failure(errorDescription: "Delivery was not confirmed. Go back and check the conversation before sending again.",
+                                         code: "submit-unconfirmed")
     }
 
     private struct Cached: Codable {
@@ -291,6 +340,8 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
             updated = Date()
             return
         }
+        // The previous build reused this file and did not remove it.
+        try? FileManager.default.removeItem(at: FileManager.default.temporaryDirectory.appendingPathComponent("reply.m4a"))
         // the last answer shows at once, its bar run out, while a new one is asked
         if let saved = UserDefaults.standard.data(forKey: Self.cacheKey),
            let cached = try? JSONDecoder().decode(Cached.self, from: saved) {
@@ -302,6 +353,7 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
         WCSession.default.activate()
     }
 
+    var pcs: [Pc] { reply?.pcs ?? [] }
     var panes: [Pane] { reply?.panes ?? [] }
     var agents: [Pane] {
         panes.filter { $0.agent != nil }.sorted { a, b in
@@ -318,7 +370,8 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
                 if let data = answer["json"] as? Data {
                     done.resume(returning: data)
                 } else {
-                    done.resume(throwing: Failure(errorDescription: answer["error"] as? String ?? "The iPhone gave no answer"))
+                    done.resume(throwing: Failure(errorDescription: answer["error"] as? String ?? "The iPhone gave no answer",
+                                                  code: answer["code"] as? String))
                 }
             }, errorHandler: { done.resume(throwing: $0) })
         }
@@ -356,10 +409,17 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
         }
     }
 
-    /// The iPhone sends the list itself whenever it changes, while this app keeps asking (WatchBridge.Live).
+    /// A fast PC can show during the first fetch without removing cached rows for those still connecting.
     func session(_ session: WCSession, didReceiveMessage message: [String: Any]) {
-        guard let data = message["push"] as? Data, let fresh = try? JSONDecoder().decode(ListReply.self, from: data) else { return }
-        Task { @MainActor in apply(fresh) }
+        let partial = message["partial"] as? Data
+        guard let data = partial ?? (message["push"] as? Data),
+              let fresh = try? JSONDecoder().decode(ListReply.self, from: data) else { return }
+        Task { @MainActor in
+            if partial != nil {
+                guard loading else { return }
+                apply(reply?.merging(fresh) ?? fresh)
+            } else { apply(fresh) }
+        }
     }
 
     func read(_ pane: Pane) async throws -> PaneReply {
@@ -368,13 +428,19 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
                                                                              "asking": pane.status == "blocked"]))
     }
 
-    /// `stop`, or `text` with the words to type and Enter.
-    func send(_ action: String, to pane: Pane, text: String = "") async throws {
+    /// `stop`, or a composer `text` reply to the conversation shown.
+    func send(_ action: String, to pane: Pane, text: String = "", command: UUID? = nil) async throws {
         if demo {
             try await Task.sleep(for: .milliseconds(600))
             return
         }
-        _ = try await ask(["ask": "send", "pc": pane.pc, "pane": pane.pane, "agent": pane.agent ?? "", "action": action, "text": text])
+        guard let scope = pane.scope else { throw Failure(errorDescription: "Can't verify this agent session. Use Ovis on the iPhone.") }
+        do {
+            _ = try await ask(["ask": "send", "pc": pane.pc, "pane": pane.pane, "agent": pane.agent ?? "", "action": action,
+                               "scope": scope, "command": command?.uuidString ?? "", "text": text])
+        } catch let error as WCError where action == "text" && error.code != .notReachable {
+            throw Failure.unconfirmed
+        }
     }
 
     /// Picks `option` on the card `prompt`, or answers it with typed words.
@@ -398,21 +464,28 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
 
     /// The recording's words, as the iPhone's model `model` (empty: the iPhone's last) hears them. A message is capped
     /// near 64 KB, so the recording goes in pieces first.
-    func transcribe(_ file: URL, model: String) async throws -> String {
+    func transcribe(_ audio: Data, model: String) async throws -> String {
         if demo {
             try await Task.sleep(for: .seconds(1.5))
             return "ลองรันเทสต์อีกรอบ แล้วสรุปให้หน่อยว่าอะไรพัง"
         }
-        let audio = try Data(contentsOf: file)
         let take = UUID().uuidString
         let size = 40_000
         let count = (audio.count + size - 1) / size
-        for seq in 0..<count {
-            let piece = audio.subdata(in: seq * size..<min(audio.count, (seq + 1) * size))
-            _ = try await ask(["ask": "audio", "take": take, "seq": seq, "chunk": piece])
+        guard count > 0 && count <= 8 else { throw Failure(errorDescription: "The recording is empty or too long.") }
+        do {
+            for seq in 0..<count {
+                try Task.checkCancellation()
+                let piece = audio.subdata(in: seq * size..<min(audio.count, (seq + 1) * size))
+                _ = try await ask(["ask": "audio", "take": take, "seq": seq, "chunk": piece])
+            }
+            try Task.checkCancellation()
+            struct Words: Decodable { let text: String }
+            return try JSONDecoder().decode(Words.self, from: try await ask(["ask": "transcribe", "take": take, "count": count, "model": model])).text
+        } catch {
+            WCSession.default.sendMessage(["ask": "discard-audio", "take": take], replyHandler: nil, errorHandler: nil)
+            throw error
         }
-        struct Words: Decodable { let text: String }
-        return try JSONDecoder().decode(Words.self, from: try await ask(["ask": "transcribe", "take": take, "count": count, "model": model])).text
     }
 
     static func words(_ error: Error) -> String {
@@ -498,9 +571,12 @@ struct Home: View {
                     }
                 }
             }
-            if let pcs = phone.reply?.pcs, !pcs.isEmpty {
+            if !phone.pcs.isEmpty {
                 Section("Computers") {
-                    ForEach(pcs, id: \.self) { pc in PcRow(pc: pc) }
+                    ForEach(phone.pcs) { pc in
+                        NavigationLink(value: Route.pc(pc.id)) { PcRow(pc: pc) }
+                            .disabled(pc.error != nil && phone.reply?.workspaces.contains { $0.pc == pc.id } != true)
+                    }
                 }
                 .id("computers")
             }
@@ -561,25 +637,66 @@ struct IdleList: View {
 
 // MARK: browse: PC > workspace > tab > pane
 
-struct PcRow: View {
+struct ComputerPicker: View {
     @EnvironmentObject private var phone: Phone
-    let pc: Pc
+    @Environment(\.dismiss) private var dismiss
+    let current: String?
+    let pick: (Pc) -> Void
 
     var body: some View {
-        let spaces = phone.reply?.workspaces.filter { $0.pc == pc.id } ?? []
-        NavigationLink(value: Route.pc(pc.id)) {
-            HStack(spacing: 10) {
-                Image(systemName: pc.error == nil ? "desktopcomputer" : "desktopcomputer.trianglebadge.exclamationmark")
-                    .foregroundStyle(pc.error == nil ? Color.secondary : Color.red)
-                    .frame(width: 28)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(pc.name).font(.headline).lineLimit(1)
-                    Text(pc.error ?? (spaces.count == 1 ? "1 workspace" : "\(spaces.count) workspaces"))
-                        .font(.caption2).foregroundStyle(pc.error == nil ? Color.secondary : Color.red).lineLimit(2)
+        NavigationStack {
+            List(phone.pcs.sorted { $0.id < $1.id }) { pc in
+                let selected = pc.id == current
+                if pc.error != nil && !selected {
+                    PcRow(pc: pc)
+                        .accessibilityElement(children: .combine)
+                        .listRowBackground(Color.clear)
+                } else {
+                    Button { pick(pc) } label: { PcRow(pc: pc, selected: selected) }
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                }
+            }
+            .navigationTitle("Computers")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel", systemImage: "xmark") { dismiss() }
+                }
+            }
+            .overlay { if phone.pcs.isEmpty { Text("No computers").foregroundStyle(.secondary) } }
+            .onAppear {
+                if phone.demo, let press = Demo.press,
+                   let pc = phone.pcs.first(where: { press == "computer:\($0.id)" }) {
+                    pick(pc)
                 }
             }
         }
-        .disabled(pc.error != nil && spaces.isEmpty)
+    }
+}
+
+struct PcRow: View {
+    @EnvironmentObject private var phone: Phone
+    let pc: Pc
+    var selected = false
+
+    var body: some View {
+        let spaces = phone.reply?.workspaces.filter { $0.pc == pc.id }.count ?? 0
+        HStack(spacing: 8) {
+            Image(systemName: pc.error == nil ? "desktopcomputer" : "exclamationmark.triangle")
+                .foregroundStyle(.secondary)
+                .frame(width: 24)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(pc.name).font(.headline).lineLimit(2)
+                Text(pc.error ?? (spaces == 1 ? "1 workspace" : "\(spaces) workspaces"))
+                    .font(.caption2).foregroundStyle(.secondary).lineLimit(2)
+            }
+            Spacer(minLength: 0)
+            if selected {
+                Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(.primary)
+                    .accessibilityHidden(true)
+            }
+        }
+        .padding(.vertical, 2)
     }
 }
 
@@ -591,7 +708,7 @@ struct PcView: View {
         let pc = phone.reply?.pcs.first { $0.id == id }
         let spaces = phone.reply?.workspaces.filter { $0.pc == id } ?? []
         List {
-            if let error = pc?.error {
+            if let error = pc?.error ?? (pc == nil ? "Computer unavailable" : nil) {
                 Label(error, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.red)
             }
             ForEach(spaces) { space in
@@ -599,7 +716,7 @@ struct PcView: View {
                 let inside = contents(phone.panes.filter { $0.pc == space.pc && $0.workspaceId == space.id }, tabs: tabs)
                 NavigationLink(value: Route.space(space)) { Row(status: space.status, title: space.label, line: inside) }
             }
-            if spaces.isEmpty && pc?.error == nil { Text("No workspaces").foregroundStyle(.secondary) }
+            if pc != nil && pc?.error == nil && spaces.isEmpty { Text("No workspaces").foregroundStyle(.secondary) }
         }
         .navigationTitle(pc?.name ?? "Computer")
     }
@@ -690,7 +807,12 @@ struct PaneDetail: View {
     @State private var sending: String?
     @State private var sent = false
     @State private var askStop = false
-    @State private var replying = Demo.reply
+    @State private var replying: Pane?
+
+    init(pane: Pane) {
+        self.pane = pane
+        _replying = State(initialValue: Demo.reply ? pane : nil)
+    }
 
     var body: some View {
         let now = phone.live(pane)
@@ -734,7 +856,7 @@ struct PaneDetail: View {
                     Spacer()
                     // while a card waits, its buttons are the answer: typed words would land in its menu
                     if read?.prompt == nil {
-                    Button { replying = true } label: {
+                    Button { replying = now } label: {
                         Image(systemName: sent ? "checkmark" : "arrowshape.turn.up.left.fill")
                     }
                     .tint(sent ? .green : .blue)
@@ -743,8 +865,8 @@ struct PaneDetail: View {
                 }
             }
         }
-        .sheet(isPresented: $replying) {
-            ReplySheet(pane: now) {
+        .sheet(item: $replying) { selected in
+            ReplySheet(pane: selected) {
                 withAnimation { sent = true }
                 Task {
                     try? await Task.sleep(for: .seconds(2))
@@ -825,6 +947,8 @@ struct ReplySheet: View {
     @State private var replies = QuickReplies.all
     @State private var sending: String?
     @State private var failure: String?
+    @State private var lastDraft: (text: String, command: UUID)?
+    @State private var unconfirmed = false
     @State private var path: [String] = Demo.speak ? ["speak"] : []
 
     var body: some View {
@@ -847,7 +971,7 @@ struct ReplySheet: View {
                 }
                 Section("Quick replies") {
                     ForEach(replies, id: \.self) { words in
-                        Button { Task { await send(words) } } label: {
+                        Button { Task { await sendFromList(words) } } label: {
                             HStack {
                                 Text(words).lineLimit(2)
                                 Spacer()
@@ -875,7 +999,7 @@ struct ReplySheet: View {
                         Label("Type a reply", systemImage: "keyboard")
                     } onSubmit: { words in
                         let words = words.trimmingCharacters(in: .whitespacesAndNewlines)
-                        if !words.isEmpty { Task { await send(words) } }
+                        if !words.isEmpty { Task { await sendFromList(words) } }
                     }
                     NavigationLink(value: "model") {
                         Label {
@@ -898,23 +1022,34 @@ struct ReplySheet: View {
             .disabled(sending != nil)
             .navigationTitle("Reply")
             .navigationDestination(for: String.self) { page in
-                if page == "model" { ModelPicker() } else { Dictation(agent: pane.agent ?? "it") { words in await send(words) } }
+                if page == "model" { ModelPicker() } else { Dictation(agent: pane.agent ?? "it") { words in try await send(words) } }
             }
         }
     }
 
-    /// Sends the words; the sheet closes once they are typed in.
-    private func send(_ words: String) async {
+    private func sendFromList(_ words: String) async {
+        failure = nil
+        do { try await send(words) }
+        catch { failure = Phone.words(error) }
+    }
+
+    /// A retry of this draft uses the same command key so the host can replay its receipt without typing again.
+    private func send(_ words: String) async throws {
+        guard sending == nil else { return }
+        if unconfirmed { throw Phone.Failure.unconfirmed }
+        let command = (lastDraft?.text == words ? lastDraft?.command : nil) ?? UUID()
+        lastDraft = (words, command)
         sending = words
         defer { sending = nil }
         do {
-            try await phone.send("text", to: pane, text: words)
+            try await phone.send("text", to: pane, text: words, command: command)
             WKInterfaceDevice.current().play(.success)
             onSent()
             dismiss()
         } catch {
+            if (error as? Phone.Failure)?.code == "submit-unconfirmed" { unconfirmed = true }
             WKInterfaceDevice.current().play(.failure)
-            failure = "Not sent: " + Phone.words(error)
+            throw error
         }
     }
 }
@@ -967,22 +1102,28 @@ struct ModelPicker: View {
 /// them, say it again, or go back.
 struct Dictation: View {
     @EnvironmentObject private var phone: Phone
+    @Environment(\.scenePhase) private var phase
     let agent: String
-    let send: (String) async -> Void
+    let send: (String) async throws -> Void
     @State private var stage = Stage.ready
     @State private var recorder: AVAudioRecorder?
+    @State private var recordingFile: URL?
+    @State private var sessionActive = false
+    @State private var work: Task<Void, Never>?
+    @State private var deadline: Task<Void, Never>?
+    @State private var sendFailure: String?
     @State private var level: CGFloat = 0
     @State private var started = Date()
     @State private var sending = false
     private static let longest: TimeInterval = 30
 
-    enum Stage: Equatable { case ready, listening, writing, words(String), failed(String) }
+    enum Stage: Equatable { case ready, preparing, listening, writing, words(String), failed(String) }
 
     var body: some View {
         VStack(spacing: 10) {
             switch stage {
             case .ready:
-                Button { Task { await listen() } } label: {
+                Button { work = Task { await listen() } } label: {
                     Image(systemName: "mic.fill")
                         .font(.title2)
                         .frame(width: 64, height: 64)
@@ -993,11 +1134,14 @@ struct Dictation: View {
                 Text("Tap to speak").font(.headline)
                 Text(QuickReplies.model.isEmpty ? "Your iPhone writes it down" : "\(QuickReplies.model.capitalized) writes it down")
                     .font(.caption2).foregroundStyle(.secondary)
+            case .preparing:
+                ProgressView()
+                Text("Preparing microphone…").font(.footnote).foregroundStyle(.secondary)
             case .listening:
                 TimelineView(.periodic(from: .now, by: 0.05)) { context in
                     let elapsed = context.date.timeIntervalSince(started)
                     VStack(spacing: 10) {
-                        Button { Task { await finish() } } label: {
+                        Button { finish() } label: {
                             ZStack {
                                 Circle().fill(Color.red.opacity(0.25)).scaleEffect(1 + level * 0.5)
                                 Circle().fill(Color.red).frame(width: 56, height: 56)
@@ -1014,7 +1158,6 @@ struct Dictation: View {
                         recorder?.updateMeters()
                         let power = CGFloat(recorder?.averagePower(forChannel: 0) ?? -60)
                         withAnimation(.linear(duration: 0.05)) { level = max(0, min(1, (power + 50) / 45)) }
-                        if elapsed >= Self.longest { Task { await finish() } }
                     }
                 }
             case .writing:
@@ -1028,13 +1171,14 @@ struct Dictation: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(10)
                             .background(Color.blue.opacity(0.32), in: RoundedRectangle(cornerRadius: 13))
-                        Button { Task { sending = true; await send(words); sending = false } } label: {
+                        if let sendFailure { Text(sendFailure).font(.caption2).foregroundStyle(.red) }
+                        Button { Task { await sendWords(words) } } label: {
                             if sending { ProgressView() } else { Label("Send to \(agent)", systemImage: "paperplane.fill") }
                         }
                         .buttonStyle(.borderedProminent)
                         .tint(.blue)
                         .disabled(sending)
-                        Button { stage = .ready } label: { Label("Say it again", systemImage: "arrow.counterclockwise") }
+                        Button { sendFailure = nil; stage = .ready } label: { Label("Say it again", systemImage: "arrow.counterclockwise") }
                             .disabled(sending)
                     }
                 }
@@ -1045,60 +1189,109 @@ struct Dictation: View {
             }
         }
         .navigationTitle("Speak")
-        .onDisappear { recorder?.stop() }
+        .onDisappear { cancelCapture() }
+        .onChange(of: phase) { _, phase in
+            if phase == .background && (stage == .preparing || stage == .listening) { cancelCapture() }
+        }
     }
 
-    private var file: URL { FileManager.default.temporaryDirectory.appendingPathComponent("reply.m4a") }
-
     private func listen() async {
-        stage = .listening
+        guard stage == .ready else { return }
+        stage = .preparing
         level = 0
-        started = Date()
         if Demo.audio != nil {
-            // the simulator's stand-in: two seconds of "speech", then done
-            try? await Task.sleep(for: .seconds(2))
-            await finish()
+            beginListening(for: 2)
             return
         }
-        guard await AVAudioApplication.requestRecordPermission() else {
+        let granted = await AVAudioApplication.requestRecordPermission()
+        guard !Task.isCancelled, stage == .preparing else { return }
+        guard granted else {
             stage = .failed("Ovis may not use the microphone. Allow it in the watch's Settings > Privacy.")
             return
         }
         do {
-            try AVAudioSession.sharedInstance().setCategory(.record, mode: .default)
-            try AVAudioSession.sharedInstance().setActive(true)
-            // 16 kHz mono AAC: what the speech models hear, small enough to send quickly
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(.record, mode: .default)
+            try session.setActive(true)
+            sessionActive = true
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent("reply-\(UUID()).m4a")
+            recordingFile = file
             let next = try AVAudioRecorder(url: file, settings: [
                 AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 16_000, AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 32_000,
             ])
-            next.isMeteringEnabled = true
-            guard next.record() else { throw CocoaError(.fileWriteUnknown) }
             recorder = next
+            next.isMeteringEnabled = true
+            guard next.record(forDuration: Self.longest) else { throw CocoaError(.fileWriteUnknown) }
+            beginListening(for: Self.longest)
             WKInterfaceDevice.current().play(.start)
         } catch {
+            _ = try? stopCapture()
             stage = .failed("Couldn't record: " + error.localizedDescription)
         }
     }
 
-    private func finish() async {
-        guard stage == .listening else { return }
+    private func beginListening(for duration: TimeInterval) {
+        started = Date()
+        stage = .listening
+        deadline = Task {
+            try? await Task.sleep(for: .seconds(duration))
+            if !Task.isCancelled { finish() }
+        }
+    }
+
+    private func stopCapture(keepingAudio: Bool = false) throws -> Data? {
+        deadline?.cancel()
+        deadline = nil
         recorder?.stop()
         recorder = nil
-        try? AVAudioSession.sharedInstance().setActive(false)
-        WKInterfaceDevice.current().play(.stop)
+        if sessionActive { try? AVAudioSession.sharedInstance().setActive(false) }
+        sessionActive = false
+        guard let file = recordingFile else { return nil }
+        recordingFile = nil
+        defer { try? FileManager.default.removeItem(at: file) }
+        return keepingAudio ? try Data(contentsOf: file) : nil
+    }
+
+    private func cancelCapture() {
+        work?.cancel()
+        work = nil
+        _ = try? stopCapture()
+        if stage == .preparing || stage == .listening || stage == .writing { stage = .ready }
+    }
+
+    private func finish() {
+        guard stage == .listening else { return }
         stage = .writing
+        let audio: Data
         do {
-            let words = try await phone.transcribe(Demo.audio.map { URL(fileURLWithPath: $0) } ?? file, model: QuickReplies.model)
-            withAnimation { stage = .words(words) }
-            if Demo.press == "send" {
-                try? await Task.sleep(for: .seconds(3))
-                sending = true
-                await send(words)
-                sending = false
-            }
+            audio = try stopCapture(keepingAudio: true) ?? Data()
         } catch {
             stage = .failed(Phone.words(error))
+            return
         }
+        WKInterfaceDevice.current().play(.stop)
+        work = Task {
+            do {
+                let words = try await phone.transcribe(audio, model: QuickReplies.model)
+                try Task.checkCancellation()
+                withAnimation { stage = .words(words) }
+                if Demo.press == "send" {
+                    try await Task.sleep(for: .seconds(3))
+                    await sendWords(words)
+                }
+            } catch {
+                if !Task.isCancelled { stage = .failed(Phone.words(error)) }
+            }
+        }
+    }
+
+    private func sendWords(_ words: String) async {
+        guard !sending else { return }
+        sending = true
+        sendFailure = nil
+        defer { sending = false }
+        do { try await send(words) }
+        catch { sendFailure = Phone.words(error) }
     }
 }
 
@@ -1553,7 +1746,10 @@ enum Demo {
         }
     }
 
-    /// `-press continue|stop`: presses that button once the chat has loaded
+    /// `-computers` opens the computer picker over the requested route.
+    static let computers = ProcessInfo.processInfo.arguments.contains("-computers")
+
+    /// `-press continue|stop|computer:<id>` uses the same action as its button.
     static var press: String? {
         let args = ProcessInfo.processInfo.arguments
         guard let index = args.firstIndex(of: "-press"), index + 1 < args.count else { return nil }

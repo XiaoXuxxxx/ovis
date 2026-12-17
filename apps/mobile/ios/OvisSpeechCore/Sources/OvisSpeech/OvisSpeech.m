@@ -98,13 +98,25 @@ static NSString *originOf(NSURL *url) {
   return url.host ? [NSString stringWithFormat:@"%@://%@:%@", url.scheme, url.host, url.port ?: @0] : nil;
 }
 
+@interface OvisWebTake : NSObject
+@property (nonatomic, weak) WKWebView *web;
+@property (nonatomic, copy) NSString *origin;
+@property (nonatomic, copy) NSString *document;
+@property (nonatomic) int number;
+@property (nonatomic, strong) NSDictionary *model;
+@end
+
+@implementation OvisWebTake
+@end
+
+@interface OvisSpeech () <WKScriptMessageHandler>
+@end
+
 @implementation OvisSpeech {
   AVAudioEngine *_engine;
   NSMutableData *_samples;   // the take's 16 kHz mono float32, appended on the audio thread
-  int _take;                 // the page's id of the take now recording, 0 when none (main thread only)
-  NSDictionary *_takeModel;  // the models.json entry that take decodes with (main thread only)
-  __weak WKWebView *_takeWeb;  // the web view the take is for, and the page it was started on
-  NSString *_takeOrigin;
+  OvisWebTake *_take;        // main thread only; callbacks retain the take they belong to
+  BOOL _tapInstalled;
   dispatch_queue_t _asr;     // serial: every use of _recognizer, _loaded and _idleToken
   const SherpaOnnxOfflineRecognizer *_recognizer;
   NSDictionary *_loaded;     // the models.json entry _recognizer was made from: one model in memory at a time
@@ -172,11 +184,12 @@ static NSString *originOf(NSURL *url) {
 // MARK: dictation (typhoon-speech.js is the page side)
 
 // Only to the page that started the take: a take's text never reaches a page the web view moved on to.
-- (void)emit:(int)take event:(NSString *)name data:(NSString *)data {
-  NSString *js = [NSString stringWithFormat:@"window.__typhoon && window.__typhoon(%d, \"%@\", %@)", take, name, data ? jsonText(data) : @"null"];
+- (void)emit:(OvisWebTake *)take event:(NSString *)name data:(NSString *)data {
+  NSString *js = [NSString stringWithFormat:@"window.__typhoon && window.__typhoon(%@, %d, \"%@\", %@)",
+                                            jsonText(take.document), take.number, name, data ? jsonText(data) : @"null"];
   dispatch_async(dispatch_get_main_queue(), ^{
-    WKWebView *web = self->_takeWeb;
-    if (web && [originOf(web.URL) isEqual:self->_takeOrigin]) [web evaluateJavaScript:js completionHandler:nil];
+    WKWebView *web = take.web;
+    if (web && [originOf(web.URL) isEqual:take.origin]) [web evaluateJavaScript:js completionHandler:nil];
   });
 }
 
@@ -189,28 +202,35 @@ static NSString *originOf(NSURL *url) {
     if ([body[@"items"] isKindOfClass:NSArray.class]) [self showModelMenu:body[@"items"] in:message.webView];
     return;
   }
-  if (![body[@"id"] isKindOfClass:NSNumber.class]) return;
-  int take = [body[@"id"] intValue];
-  if ([cmd isEqual:@"start"]) [self startTake:take model:body[@"model"] in:message.webView];
-  else if (message.webView != _takeWeb) return;  // a take is stopped only by the web view that started it
-  else if ([cmd isEqual:@"stop"]) [self finishTake:take decode:YES];
-  else if ([cmd isEqual:@"abort"]) [self finishTake:take decode:NO];
+  NSString *document = body[@"document"];
+  if (![body[@"id"] isKindOfClass:NSNumber.class] || ![document isKindOfClass:NSString.class] ||
+      !document.length || document.length > 64) return;
+  int number = [body[@"id"] intValue];
+  if (number <= 0) return;
+  if ([cmd isEqual:@"start"]) {
+    OvisWebTake *take = [OvisWebTake new];
+    take.number = number;
+    take.document = document;
+    take.web = message.webView;
+    take.origin = originOf(message.frameInfo.request.URL);
+    if (take.origin.length) [self startTake:take model:body[@"model"]];
+  } else if (message.webView == _take.web && number == _take.number && [document isEqual:_take.document]) {
+    if ([cmd isEqual:@"stop"]) [self finishTake:YES];
+    else if ([cmd isEqual:@"abort"]) [self finishTake:NO];
+  }
 }
 
-- (void)startTake:(int)take model:(NSString *)modelId in:(WKWebView *)web {
+- (void)startTake:(OvisWebTake *)take model:(NSString *)modelId {
   NSDictionary *model = nil;
   for (NSDictionary *m in _models) if ([m[@"id"] isEqual:modelId] && [m[@"engine"] isEqual:@"sherpa"]) model = m;
   if (_take || !model) {  // one take at a time, and only a model this app runs
-    NSString *js = [NSString stringWithFormat:@"window.__typhoon && (window.__typhoon(%d, \"error\", %@), window.__typhoon(%d, \"end\", null))",
-                                              take, jsonText(_take ? @"aborted" : @"language-not-supported"), take];
-    [web evaluateJavaScript:js completionHandler:nil];
+    [self emit:take event:@"error" data:_take ? @"aborted" : @"language-not-supported"];
+    [self emit:take event:@"end" data:nil];
     return;
   }
+  take.model = model;
   _take = take;
-  _takeModel = model;
   [NSUserDefaults.standardUserDefaults setObject:modelId forKey:kLastModelKey];
-  _takeWeb = web;
-  _takeOrigin = originOf(web.URL);
   dispatch_async(_asr, ^{  // load while the user speaks; also cancels a pending idle free
     self->_idleToken++;
     [self useModel:model];
@@ -240,7 +260,7 @@ static NSString *originOf(NSURL *url) {
   if (!converter) return @"audio-capture";
   NSMutableData *samples = [NSMutableData data];
   _samples = samples;
-  int take = _take;
+  OvisWebTake *take = _take;
   __block BOOL heard = NO;
   __weak OvisSpeech *weakSelf = self;
   [input installTapOnBus:0 bufferSize:4096 format:source block:^(AVAudioPCMBuffer *buffer, AVAudioTime *when) {
@@ -257,40 +277,42 @@ static NSString *originOf(NSURL *url) {
     @synchronized(samples) { [samples appendBytes:out.floatChannelData[0] length:out.frameLength * sizeof(float)]; }
     if (!heard) { heard = YES; [weakSelf emit:take event:@"audiostart" data:nil]; }
   }];
+  _tapInstalled = YES;
   [_engine prepare];
   return [_engine startAndReturnError:&error] ? nil : @"audio-capture";
 }
 
 - (void)stopRecording {
   if (!_engine) return;
-  [_engine.inputNode removeTapOnBus:0];
+  if (_tapInstalled) [_engine.inputNode removeTapOnBus:0];
+  _tapInstalled = NO;
   [_engine stop];
   _engine = nil;
   [AVAudioSession.sharedInstance setActive:NO withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation error:nil];
 }
 
 - (void)failTake:(NSString *)code {
-  int take = _take;
+  OvisWebTake *take = _take;
   [self stopRecording];
-  _take = 0;
+  _take = nil;
   _samples = nil;
   [self emit:take event:@"error" data:code];
   [self emit:take event:@"end" data:nil];
   dispatch_async(_asr, ^{ [self scheduleFree]; });
 }
 
-- (void)finishTake:(int)take decode:(BOOL)wanted {
-  if (take != _take) return;
-  NSDictionary *model = _takeModel;
+- (void)finishTake:(BOOL)wanted {
+  OvisWebTake *take = _take;
+  if (!take) return;
   [self stopRecording];
-  _take = 0;
+  _take = nil;
   NSMutableData *samples = _samples;
   _samples = nil;
   NSData *pcm = nil;
   if (wanted && samples) @synchronized(samples) { pcm = [samples copy]; }
   dispatch_async(_asr, ^{
     if (pcm) {
-      NSString *text = [self transcribe:pcm model:model];
+      NSString *text = [self transcribe:pcm model:take.model shouldContinue:^BOOL { return YES; }];
       if (!text) [self emit:take event:@"error" data:@"model-failed"];  // Ovis shows its generic provider error
       else if (text.length) [self emit:take event:@"result" data:text];
       else [self emit:take event:@"error" data:@"no-speech"];
@@ -302,7 +324,7 @@ static NSString *originOf(NSURL *url) {
 
 // not WillResignActive: the mic permission alert and Control Center resign the app too
 - (void)enteredBackground {  // iOS stops the mic in the background: keep what was said
-  if (_take) [self finishTake:_take decode:YES];
+  [self finishTake:YES];
 }
 
 - (void)memoryWarning {
@@ -325,6 +347,9 @@ static NSData *readPcm(NSURL *url) {
   AVAudioFile *file = [[AVAudioFile alloc] initForReading:url error:nil];
   if (!file) return nil;
   AVAudioFormat *source = file.processingFormat;
+  // Recordings are limited to 30 s on the Watch; reject an unexpected file before allocating for it.
+  if (source.sampleRate < 8000 || source.sampleRate > 48000 || source.channelCount != 1 ||
+      file.length <= 0 || file.length > 32 * source.sampleRate) return nil;
   AVAudioFormat *target = [[AVAudioFormat alloc] initWithCommonFormat:AVAudioPCMFormatFloat32 sampleRate:kRate channels:1 interleaved:NO];
   AVAudioConverter *converter = [[AVAudioConverter alloc] initFromFormat:source toFormat:target];
   AVAudioPCMBuffer *all = [[AVAudioPCMBuffer alloc] initWithPCMFormat:source frameCapacity:(AVAudioFrameCount)file.length];
@@ -343,16 +368,23 @@ static NSData *readPcm(NSURL *url) {
   return [NSData dataWithBytes:out.floatChannelData[0] length:out.frameLength * sizeof(float)];
 }
 
-- (void)transcribeFile:(NSURL *)url model:(NSString *)modelId done:(void (^)(NSString *, NSString *))done {
+- (void)transcribeFile:(NSURL *)url model:(NSString *)modelId shouldContinue:(BOOL (^)(void))shouldContinue
+                  done:(void (^)(NSString *, NSString *))done {
   NSString *wanted = modelId.length ? modelId : self.lastModel;
   NSDictionary *model = nil;
   for (NSDictionary *m in _models) if ([m[@"engine"] isEqual:@"sherpa"] && [m[@"id"] isEqual:wanted]) model = m;
   for (NSDictionary *m in _models) if (!model && [m[@"engine"] isEqual:@"sherpa"]) model = m;
   if (!model) { done(nil, @"no-model"); return; }
   dispatch_async(_asr, ^{
+    if (!shouldContinue()) { done(nil, @"cancelled"); return; }
     self->_idleToken++;  // a pending free must not drop the model mid-decode
     NSData *pcm = readPcm(url);
-    NSString *text = pcm ? [self transcribe:pcm model:model] : nil;
+    NSString *text = pcm && shouldContinue() ? [self transcribe:pcm model:model shouldContinue:shouldContinue] : nil;
+    if (!shouldContinue()) {
+      [self freeModel];
+      done(nil, @"cancelled");
+      return;
+    }
     [self scheduleFree];
     if (!pcm) done(nil, @"audio");
     else if (!text) done(nil, @"model-failed");
@@ -370,7 +402,8 @@ static NSData *readPcm(NSURL *url) {
 }
 
 // on _asr
-- (NSString *)transcribe:(NSData *)pcm model:(NSDictionary *)model {
+- (NSString *)transcribe:(NSData *)pcm model:(NSDictionary *)model shouldContinue:(BOOL (^)(void))shouldContinue {
+  if (!shouldContinue()) return nil;
   [self useModel:model];
   if (!_recognizer) return nil;
   const float *s = pcm.bytes;
@@ -379,6 +412,7 @@ static NSData *readPcm(NSURL *url) {
   NSMutableArray *parts = [NSMutableArray array];
   int32_t chunk = ([model[@"chunkSeconds"] intValue] ?: kChunkSeconds) * (int32_t)kRate;
   for (int32_t at = 0; at < n; at += chunk) {
+    if (!shouldContinue()) return nil;
     NSString *t = decode(_recognizer, s + at, MIN(chunk, n - at));
     if (t.length) [parts addObject:t];
   }

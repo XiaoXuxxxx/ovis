@@ -8,6 +8,7 @@
   const models = (window.__stt && window.__stt.models) || [];
   const Native = window.SpeechRecognition || window.webkitSpeechRecognition;  // taken before the override below
   const live = new Map();
+  const documentId = Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-");
   let next = 1;
   let lastLang = "";
 
@@ -61,7 +62,7 @@
       if (!model || model.engine === "webkit") return this._startNative(lang);
       this._id = next++;
       live.set(this._id, this);
-      bridge.postMessage({ cmd: "start", id: this._id, model: model.id });
+      bridge.postMessage({ cmd: "start", document: documentId, id: this._id, model: model.id });
     }
     // synchronous on purpose: iOS starts the page's recognizer only inside the tap that asked for it
     _startNative(lang) {
@@ -79,16 +80,18 @@
     }
     stop() {
       if (this._native) this._native.stop();
-      else if (this._id) bridge.postMessage({ cmd: "stop", id: this._id });
+      else if (this._id) bridge.postMessage({ cmd: "stop", document: documentId, id: this._id });
     }
     abort() {
       if (this._native) this._native.abort();
-      else if (this._id) bridge.postMessage({ cmd: "abort", id: this._id });
+      else if (this._id) bridge.postMessage({ cmd: "abort", document: documentId, id: this._id });
     }
   }
+  addEventListener("pagehide", () => { for (const take of live.values()) take.abort(); });
 
-  // native -> page: one event of one take
-  window.__typhoon = (id, name, data) => {
+  // A same-origin reload also starts numbering takes at one.
+  window.__typhoon = (owner, id, name, data) => {
+    if (owner !== documentId) return;
     const r = live.get(id);
     if (!r) return;
     if (name === "audiostart") { call(r, "start", {}); call(r, "audiostart", {}); }

@@ -108,6 +108,23 @@ public actor SshTunnel {
         }
     }
 
+    /// Native composer sockets use the same private loopback gate as WebView sockets.
+    public func composerSocketRequest(receipt: UUID) async throws -> URLRequest {
+        guard !gate.isEmpty else { throw SshFailure("internal", "No local gate for this tunnel") }
+        try await listen()
+        guard let actualPort = server?.localAddress?.port else { throw SshFailure("internal", "The local tunnel could not open") }
+        var address = URLComponents()
+        address.scheme = "ws"
+        address.host = "127.0.0.1"
+        address.port = actualPort
+        address.path = "/ws"
+        address.queryItems = [URLQueryItem(name: "receipt_resume_id", value: receipt.uuidString.lowercased())]
+        guard let url = address.url else { throw SshFailure("internal", "The local tunnel has an invalid address") }
+        var request = URLRequest(url: url)
+        request.setValue("\(cookieName)=\(gate)", forHTTPHeaderField: "Cookie")
+        return request
+    }
+
     /// Whether the listener is up.
     public var listening: Bool { server?.isActive ?? false }
 
@@ -265,7 +282,8 @@ public actor SshTunnel {
     }
 
     private func serve(_ client: NIOAsyncChannel<ByteBuffer, ByteBuffer>) async {
-        let ownOrigin = origin, gate = self.gate, cookie = cookieName, ports = sshPorts()
+        let ownOrigin = "http://127.0.0.1:\(server?.localAddress?.port ?? port)"
+        let gate = self.gate, cookie = cookieName, ports = sshPorts()
         let headTimer = client.channel.eventLoop.scheduleTask(in: .seconds(15)) { client.channel.close(promise: nil) }
         try? await client.executeThenClose { pageIn, toPage in
             var fromPage = pageIn.makeAsyncIterator()
